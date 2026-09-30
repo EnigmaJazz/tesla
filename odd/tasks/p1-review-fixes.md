@@ -437,6 +437,22 @@ Cause: `planningDay` is stamped using the device timezone when the plan is built
 - **Drift guard:** expanded `SCRIPTS` to include `Return_to_Base.js` and `Trip_State_Reducer.js`, in addition to the prior six scripts and `harness/day_utils.js`. The guard's existing in-memory `getDate() + 1` mutation probe remains and was observed passing.
 - **Verification:** full harness under Bun, one `bun harness/<test>.js` invocation per test file: all 43 `harness/test_*.js` PASS. No FAIL results. The two requested focused suites, `test_ac5.js` and `test_day_helper_drift.js`, also passed in the full run; the latter reports behavioral agreement across all present copies and detects the in-memory drift probe.
 
+## API_Parser duration upper bound (2026-09-30)
+
+Cause: `API_Parser.js` rejected nonpositive or nonnumeric route durations but had no upper bound. A corrupt or mis-parsed positive duration could therefore be accepted, written to `api_return_json`, and shift the compiled itinerary timeline. This closes the minor finding opened during the P1-7 work.
+
+| ID | Task | Files | Route / specialist | Status |
+|---|---|---|---|---|
+| D3 | Reject API route durations above the named maximum and cover rejection/boundaries | API_Parser.js, harness/test_api_parser.js | route: delegated / general | done |
+
+- **Condition before:** `if (isNaN(dur) || dur <= 0 || isNaN(distM) || distM <= 0 || distM > MAX_DISTANCE_METERS) {`
+- **Condition after:** `if (isNaN(dur) || dur <= 0 || dur > MAX_DURATION_SECS || isNaN(distM) || distM <= 0 || distM > MAX_DISTANCE_METERS) {`. Existing distance checks, rejection log code/severity/fields, and all other validation are unchanged.
+- **Constant added:** `const MAX_DURATION_SECS = 7 * 24 * 3600;` beside the existing metric constants. It is derived from the 5,000 km distance ceiling at a slow average of about 30 km/h (about 166 hours), rounded up to seven days to reject corrupt metrics without excluding plausible routes.
+- **RED:** after adding the over-limit fixture, before the production fix, `bun harness/test_api_parser.js` reported `FAIL: api-parser — duration-oversized: duration-oversized: API_METRICS_INVALID must be flashed` and `FAIL: api-parser — 1 scenario(s) failed`. The assertion ran in the normal harness flow before `process.exit`.
+- **GREEN:** after the production fix, `bun harness/test_api_parser.js` reported `PASS: api-parser — metrics rejection clears derived locals, stages empty json and no cache command`. The over-limit case asserts `API_METRICS_INVALID`, `'{}'`, cleared metric locals, and empty par1/par2; the exact-maximum and one-second-under controls both assert accepted metrics and staged cache commands.
+- **Bias check:** exactly `MAX_DURATION_SECS` and `MAX_DURATION_SECS - 1` are accepted; `MAX_DURATION_SECS + 1` is rejected. All use positive distance (1000 meters).
+- **Verification:** full harness under Bun, one `bun harness/<test>.js` invocation per test file: all 43 `harness/test_*.js` PASS. No test files failed.
+
 ## Next step
 
 User reviews the B→C diff and approves the sandbox apply; the user commits

@@ -17,6 +17,7 @@ const PARSER = path.resolve(__dirname, '..', 'API_Parser.js');
 const GEN = 'gen:1700000000:ab12';
 const CLUSTER_ID = '51.9,-2.1|dest1|wp1,wp2';
 const REQUEST_ID = 'req_metrics';
+const MAX_DURATION_SECS = 7 * 24 * 3600;
 
 const baseLocals = {
   api_route_mode: 'DRIVE',
@@ -84,6 +85,7 @@ const cases = [
   ['duration-negative', route('-5s', 1000)],
   ['duration-missing', route(undefined, 1000)],
   ['duration-nonnumeric', route('abc', 1000)],
+  ['duration-oversized', route(String(MAX_DURATION_SECS + 1) + 's', 1000)],
   ['distance-zero', route('600s', 0)],
   ['distance-negative', route('600s', -1)],
   ['distance-missing', route('600s', undefined)],
@@ -92,6 +94,21 @@ const cases = [
 ];
 cases.forEach(function (c) {
   try { assertRejected(c[0], c[1]); } catch (e) { fail(c[0] + ': ' + e.message); }
+});
+
+// Boundary controls: the maximum duration and the value immediately below it are valid.
+[
+  ['duration-at-maximum', MAX_DURATION_SECS],
+  ['duration-just-under-maximum', MAX_DURATION_SECS - 1]
+].forEach(function (c) {
+  try {
+    const store = run(route(String(c[1]) + 's', 1000));
+    if (store.runError) fail(c[0] + ': parser threw: ' + store.runError.message);
+    assert(!hasCode(store, 'API_METRICS_INVALID'), c[0] + ' must be accepted');
+    const parsed = JSON.parse(store.locals['api_return_json']);
+    assert.strictEqual(parsed.durationSecs, c[1], c[0] + ' must publish its duration');
+    assert.strictEqual(store.locals['par1'], 'SESSION_CACHE_UPSERT', c[0] + ' must stage cache command');
+  } catch (e) { fail(c[0] + ': ' + e.message); }
 });
 
 // Valid positive metrics: the accepted path still stages the cache command.

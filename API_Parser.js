@@ -30,6 +30,11 @@ if (DATA_ROOT.charAt(DATA_ROOT.length - 1) !== "/") { DATA_ROOT += "/"; }
     // Gatekeeper.js — 1609.344, not 1609.34.
     const METERS_PER_MILE = 1609.344;
     const MAX_DISTANCE_METERS = 5000000;
+    // Upper bound on a single leg's route duration. Derived from
+    // MAX_DISTANCE_METERS at a slow average (5,000 km / ~30 km/h ≈ 166 h,
+    // rounded up), so it never rejects a plausible leg while still rejecting a
+    // corrupt or mis-parsed metric.
+    const MAX_DURATION_SECS = 7 * 24 * 3600;
     const DISTANCE_MILES_DECIMAL_PLACES = 3;
 
     // Request state is manager-owned (documented read-only schema); the parser
@@ -208,7 +213,7 @@ if (DATA_ROOT.charAt(DATA_ROOT.length - 1) !== "/") { DATA_ROOT += "/"; }
             }
         }
         
-        if (isNaN(dur) || dur <= 0 || isNaN(distM) || distM <= 0 || distM > MAX_DISTANCE_METERS) {
+        if (isNaN(dur) || dur <= 0 || dur > MAX_DURATION_SECS || isNaN(distM) || distM <= 0 || distM > MAX_DISTANCE_METERS) {
             // Hard rule: a duration that cannot be established is NEVER
             // fabricated as a plausible zero. Reject the metrics, stage an
             // empty api_return_json (Tasker's parse then yields no
