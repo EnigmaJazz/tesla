@@ -24,6 +24,16 @@ Every script loads `TESLA_CONFIG.json` at entry (anchor `Tasker/Tesla/` is the i
 points to the matching `Tasker/Tesla/Scripts/<script>.js`. Do NOT paste code into the
 action — always reference the file so the checked-in code is what runs.
 
+**Variable write-back.** Tasker imports every existing task variable into a script and exports it again when the script ends. A plain `setLocal()` on a variable that already exists can therefore be lost, and a top-level lower-case `var` replaces the task variable with the same name (for example a loop variable). In the planning loop this repeats one leg without end. Run each script through a wrapper that also updates the imported copy, or clear every output variable before the action:
+
+```js
+(function () {
+  var page = (function () { return this; })();
+  var put = function (k, v) { setLocal(k, v); if (typeof page[k] === "string") page[k] = String(v); };
+  new Function('setLocal', readFile('Tasker/Tesla/Scripts/Alpha.js'))(put);
+})();
+```
+
 Recommended JSlet action options: *Continue Task After Error* ON, *Local*
 scope for `local()`, *Global* for `global()` (defaults). The scripts use
 `flash()` for structured JSON logs — keep notifications enabled for
