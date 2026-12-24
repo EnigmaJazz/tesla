@@ -140,14 +140,25 @@ function stubApply(state, payload, context) { return state; }
 // Slice B (REQ-4ADAPTER-3, SCN-4ADAPTER-3): typed DEPART_NOW. Only the
 // selected trip becomes IN_PROGRESS and records manualDeparture,
 // actualDepartUnix, and a SEPARATE estimatedArrivalUnix; planned values are
-// preserved. Unknown or terminal trips are a no-op (owner-level semantic
-// validation) and other trips are never touched.
+// preserved. The planner keeps planned trips in the itinerary only, so a trip
+// that is not in the state yet is recorded from the planned leg in the payload.
+// An unknown trip without a planned departure, and a terminal trip, are a
+// no-op (owner-level semantic validation). Other trips are never touched.
 function applyDepartNow(state, payload) {
   const next = JSON.parse(JSON.stringify(state));
   const tripId = payload.tripId;
   const at = payload.at;
+  const planned = payload.departUnix > 0;
+  if (!next.trips[tripId]) {
+    if (!planned) return state;
+    next.trips[tripId] = { tripId: tripId, lifecycleState: 'PLANNED', createdAt: at };
+  }
   const tr = next.trips[tripId];
-  if (!tr) return state;
+  if (planned) {
+    ['planningDay', 'departUnix', 'arriveUnix', 'durationSecs', 'targetTitle', 'targetCoords', 'mode'].forEach(function (k) {
+      if (!tr[k] && payload[k]) tr[k] = payload[k];
+    });
+  }
   if (tr.lifecycleState === 'COMPLETED' || tr.lifecycleState === 'CANCELLED' || tr.lifecycleState === 'EXPIRED') return state;
   let durationSecs = tr.durationSecs > 0 ? tr.durationSecs : 0;
   if (durationSecs <= 0 && tr.arriveUnix && tr.departUnix) durationSecs = tr.arriveUnix - tr.departUnix;
@@ -190,6 +201,8 @@ function applyReturnToBase(state, payload) {
     createdAt: at,
     lastActivityUnix: at
   };
+  // The signal of an earlier trip must not complete this one.
+  next.manualReturnCompleted = false;
   next.revision = state.revision + 1;
   return next;
 }

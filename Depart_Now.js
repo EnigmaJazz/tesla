@@ -16,6 +16,8 @@ if (DATA_ROOT.charAt(DATA_ROOT.length - 1) !== "/") { DATA_ROOT += "/"; }
 // SCRIPT-15) and never stages a full publish candidate.
 // ==========================================
 
+var DEPART_NOW_HORIZON_SECS = 86400; // matches the Dispatcher selection horizon
+
 try {
     let PHASE2_MANIFEST_PATH = DATA_ROOT + "TDS_Run_Manifest.json";
     let nowSec = Math.floor(Date.now() / 1000);
@@ -29,8 +31,25 @@ try {
     let m = readJson(PHASE2_MANIFEST_PATH);
     let itinerary = (m && m.state === "committed" && m.itineraryPath) ? (readJson(m.itineraryPath) || []) : [];
 
-    if (itinerary.length > 0) {
-        let leg = itinerary[0];
+    // The first leg can already be complete between arrival and the next
+    // planning pass, so take the first leg that is still open.
+    let st = readJson(DATA_ROOT + "TDS_Trip_State.json") || {};
+    let trips = st.trips || {};
+    let doneStops = st.completedStops || {};
+    let doneDropins = st.completedDropins || {};
+    let isOpen = function (l) {
+        if (!l) return false;
+        let ev = l.targetEventId || "";
+        let tr = trips[l.tripId || ev];
+        if (tr && (typeof tr.observedArrivalUnix === "number" || tr.lifecycleState === "COMPLETED")) return false;
+        if (doneStops.hasOwnProperty(ev) || doneDropins.hasOwnProperty(ev)) return false;
+        return (parseInt(l.departUnix, 10) || 0) - nowSec <= DEPART_NOW_HORIZON_SECS;
+    };
+    let leg = itinerary.filter(isOpen)[0];
+
+    if (!leg) {
+        flash("Depart Now: there is no trip to start.");
+    } else {
         let tripId = leg.tripId || leg.targetEventId || "";
         let genId = global('TDS_Active_Generation') || (m && m.activeGeneration) || null;
 
@@ -47,7 +66,16 @@ try {
             generationId: genId,
             commands: [
                 { command: 'OBSERVE_LATENESS_HALT', payload: { generationId: genId, halt: false, at: nowSec } },
-                { command: 'DEPART_NOW', payload: { generationId: genId, tripId: tripId, at: nowSec } }
+                { command: 'DEPART_NOW', payload: {
+                    generationId: genId, tripId: tripId, at: nowSec,
+                    // The planner does not record planned trips in the trip
+                    // state, so the command carries the planned leg.
+                    planningDay: leg.planningDay || null,
+                    departUnix: parseInt(leg.departUnix, 10) || 0,
+                    arriveUnix: parseInt(leg.arriveUnix, 10) || 0,
+                    durationSecs: parseInt(leg.durationSecs, 10) || 0,
+                    targetTitle: leg.targetTitle || "", targetCoords: leg.targetCoords || "", mode: leg.mode || ""
+                } }
             ]
         }));
 

@@ -206,11 +206,13 @@ try {
     var completedTripIds = {};
     var completedEventIds = {};
     var tripStateReadable = false;
+    var stateTrips = {};
     var tripStateRead = readJsonState(DATA_ROOT + "TDS_Trip_State.json");
     if (tripStateRead.state === "ok") {
         tripStateReadable = true;
         let st = tripStateRead.value;
         let trips = (st && st.trips) || {};
+        stateTrips = trips;
         for (let tk in trips) {
             if (trips.hasOwnProperty(tk) && typeof trips[tk].observedArrivalUnix === "number") {
                 completedTripIds[tk] = true;
@@ -244,7 +246,7 @@ try {
         // A completed trip is never re-routed: explicit reducer state, not
         // inference (the leg may still sit in the committed itinerary between
         // arrival and the next planning pass).
-        const tripId = trip.tripId || null;
+        const tripId = trip.tripId || trip.targetEventId || null; // planner legs carry only targetEventId
         if ((tripId && completedTripIds[tripId]) || (trip.targetEventId && completedEventIds[trip.targetEventId])) {
             flash(JSON.stringify({
                 timestamp: nowSec,
@@ -307,7 +309,42 @@ try {
         }
     }
 
-    if (bestFuture !== null) {
+    // MANUAL-13: an explicit Depart Now or Return to Base has priority over the
+    // planned order until it completes or its relevance deadline passes. The
+    // most recent request wins.
+    let manualTrip = null;
+    let manualAt = 0;
+    let manualIdx = -1;
+    for (let mk in stateTrips) {
+        if (!stateTrips.hasOwnProperty(mk)) continue;
+        const mt = stateTrips[mk];
+        if (!mt || mt.lifecycleState !== "IN_PROGRESS" || completedTripIds[mk]) continue;
+        const isReturn = mt.originSource === "ACTIVE_MANUAL_TRIP";
+        const at = parseInt(isReturn ? mt.createdAt : (mt.manualDeparture === true ? mt.actualDepartUnix : 0), 10) || 0;
+        if (at <= manualAt) continue;
+        const eta = parseInt(mt.estimatedArrivalUnix, 10) || at;
+        if (nowSec >= (parseInt(mt.relevanceDeadlineUnix, 10) || (eta + RELEVANCE_DEFAULT_SECS))) continue;
+        if (isReturn) {
+            manualTrip = { tripId: mk, mode: mt.mode, departUnix: at, arriveUnix: eta, durationSecs: mt.durationSecs,
+                targetTitle: mt.targetTitle, targetCoords: mt.targetCoords };
+            manualIdx = -1;
+        } else {
+            // Depart Now follows the committed leg; a leg that left the plan is not driven.
+            const li = master.findIndex(function (l) { return l && (l.tripId || l.targetEventId) === mk; });
+            if (li === -1 || completedEventIds[master[li].targetEventId]) continue;
+            manualTrip = Object.assign({}, master[li], { departUnix: at, arriveUnix: Math.max(eta, parseInt(master[li].arriveUnix, 10) || 0) });
+            manualIdx = li;
+        }
+        manualAt = at;
+    }
+
+    if (manualTrip !== null) {
+        targetDrive = manualTrip;
+        driveIdx = manualIdx;
+        flash(JSON.stringify({ timestamp: nowSec, generationId: global('TDS_Active_Generation') || null,
+            component: "Dispatcher", severity: "info", code: "MANUAL_TRIP_PRIORITISED", tripId: manualTrip.tripId || manualTrip.targetEventId || null,
+            details: { requestedAt: manualAt, mode: manualTrip.mode } }));
+    } else if (bestFuture !== null) {
         targetDrive = bestFuture;
         driveIdx = bestFutureIdx;
     } else if (bestOverdue !== null) {
@@ -348,7 +385,9 @@ try {
         var lastHvacPush = parseInt(global('Tesla_Last_HVAC_Unix')) || 0;
         var grantHvacPush = (timeToDepart >= HVAC_OPEN_START_SECS && timeToDepart <= HVAC_OPEN_END_SECS && (nowSec - lastHvacPush > HVAC_COOLDOWN_SECS));
 
-        var isNavWindowOpen = (timeToDepart >= HVAC_OPEN_START_SECS && timeToDepart <= NAV_OPEN_END_SECS);
+        // A manual request stays open until its deadline: the car can connect
+        // some minutes after the request.
+        var isNavWindowOpen = manualTrip !== null || (timeToDepart >= HVAC_OPEN_START_SECS && timeToDepart <= NAV_OPEN_END_SECS);
         
         var navPayloadStr = coords; 
         if (evalMode === "DRIVE" && driveIdx !== -1) {
@@ -386,7 +425,7 @@ try {
                 // A COMPLETED stop is never routed — the exclusion applies to
                 // chain stops too, not just target selection (a completed
                 // stop's successor is also stale, so break).
-                let nextTid = nextT.tripId || null;
+                let nextTid = nextT.tripId || nextT.targetEventId || null;
                 if ((nextTid && completedTripIds[nextTid]) || (nextT.targetEventId && completedEventIds[nextT.targetEventId])) break;
                 
                 let stayMins = (nextDep - lastArrive) / 60;
