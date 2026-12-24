@@ -160,7 +160,7 @@ try {
             if (endMs <= fetchStartMs) { i++; continue; }
         }
 
-        let rawAd    = local('ce_allday' + i) || "";
+        let rawAd    = local('ce_all_day' + i) || local('ce_allday' + i) || "";
         let isAllDay = (rawAd.toString().toLowerCase() === "true" || rawAd.toString() === "1") ? "true" : "false";
         let isBlank  = (!loc || loc.indexOf('%') === 0 || loc.toLowerCase() === "none" || loc.toLowerCase() === "no location");
 

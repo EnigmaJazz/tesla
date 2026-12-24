@@ -519,6 +519,9 @@ function compileTypedRow(row) {
     let itinerary = readActiveGeneration("itinerary");
 
         let hardFloor = nowSec; 
+        // True for an event inside a longer stay (a lunch during the office
+        // day): the stay does not hold the departure until its deadline.
+        let leavesDuringStay = false;
 
         // P1-2: UNKNOWN itinerary read -> withhold the publish candidate entirely.
         if (itinerary === null) {
@@ -561,7 +564,9 @@ function compileTypedRow(row) {
                     let prevEnd = parseInt(pEv.end, 10);
 
                     if (pId.slice(-ARRIVAL_EVENT_ID_SUFFIX.length) === ARRIVAL_EVENT_ID_SUFFIX && pEv.deadline) {
-                        prevEnd = parseInt(pEv.deadline, 10);
+                        const nextStart = pendingChain[pendingChain.length - 1].evStartSecs;
+                        leavesDuringStay = nextStart > prevEnd && nextStart < parseInt(pEv.deadline, 10);
+                        if (!leavesDuringStay) prevEnd = parseInt(pEv.deadline, 10);
                     }
 
                     let depM = (pEv.desc || "").match(/(?:#dep:|#leave:)(\d+)/i);
@@ -577,6 +582,16 @@ function compileTypedRow(row) {
             }
         }
         
+        // The end of a stay has no travel leg. When a return follows it, with no
+        // leg before it or only a stop at the stay itself, the planner's
+        // departure time is the only record of that end.
+        const returnLeg = pendingChain[pendingChain.length - 1];
+        const lastKept = itinerary[itinerary.length - 1];
+        if (returnLeg.pitstopState === "end_of_day" && returnLeg.apiType === "DEPART"
+            && (!lastKept || lastKept.pitstopState === "forced" || lastKept.pitstopState === "handled")) {
+            hardFloor = Math.max(hardFloor, parseInt(returnLeg.apiUnix, 10) || 0);
+        }
+
         hardFloor = Math.max(nowSec, hardFloor);
 
         let activeHold = parseInt(global('TDS_Hold_Until'), 10) || HOLD_UNTIL_UNSET_SECS;
@@ -616,7 +631,7 @@ function compileTypedRow(row) {
         const leaveASAP = (headLeg.departurePolicy === "ASAP") || chainForcesASAP;
 
         let actualHeadDeparture;
-        if (leaveASAP || headLeg.apiType === "ACTIVE_TRAVEL") {
+        if (!leavesDuringStay && (leaveASAP || headLeg.apiType === "ACTIVE_TRAVEL")) {
             actualHeadDeparture = hardFloor;
         } else {
             actualHeadDeparture = Math.max(hardFloor, headLeg.depTarget);

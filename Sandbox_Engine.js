@@ -640,6 +640,10 @@ try {
         let resolvedStatus = incomingStatus;
         let isAtMeeting = false;
         let currentlyAtBase = false;
+        // True when this pass worked out the status and base from the live
+        // location. The reducer projects them to the globals only after this
+        // script ends, so the planner below must use the resolved values.
+        let liveStateResolved = false;
 
         if (incomingStatus === "Updating") {
             let uParts = (global('User_Loc') || "0,0").split(",");
@@ -714,6 +718,7 @@ try {
                 if (nextLatch !== activeLatch) setGlobal('Active_Geo_Latch', nextLatch);
                 
                 currentlyAtBase = (isAtHome || isAtAdHocBase || isAtBase);
+                liveStateResolved = true;
                 let prevAtBase = (global('User_At_Base') === "true");
                 let oldItin = readActiveItinerarySafe();
                 if (currentlyAtBase && !prevAtBase) {
@@ -872,7 +877,8 @@ try {
             isAtMeeting = /(At )/i.test(incomingStatus) && !/(Home|Base)/i.test(incomingStatus);
         }
 
-        let baseArrivalUnix = parseInt(global('Base_Arrival_Unix'), 10) || nowSec;
+        const arrivedThisPass = liveStateResolved && currentlyAtBase && global('User_At_Base') !== "true";
+        let baseArrivalUnix = arrivedThisPass ? nowSec : (parseInt(global('Base_Arrival_Unix'), 10) || nowSec);
         // A block after the first starts from the simulated end of the block
         // before it, never from the live location.
         const isContinuation = (local('tds_sim_next_idx') === String(idx));
@@ -1076,8 +1082,9 @@ try {
         let simAtBase = false;
         let oldItin = readActiveItinerarySafe();
 
-        const liveAtBase = (global('User_At_Base') === "true");
-        const currentStatus = (global('Current_Status') || "").trim();
+        const liveAtBase = liveStateResolved ? currentlyAtBase : (global('User_At_Base') === "true");
+        const knownAway = liveStateResolved ? !currentlyAtBase : (global('User_At_Base') === "false");
+        const currentStatus = (liveStateResolved ? resolvedStatus : (global('Current_Status') || "")).trim();
         const activeInProgress = !isContinuation && /^(Driving|Walking|Public Transport|Lift)/i.test(currentStatus);
 
         if (isContinuation) {
@@ -1103,7 +1110,7 @@ try {
             } else {
                 // A known live "false" outranks the previous plan; the plan's
                 // last leg is evidence only when the live value is not set.
-                simAtBase = (global('User_At_Base') !== "false") && (priorLegAtBase === "true");
+                simAtBase = !knownAway && (priorLegAtBase === "true");
             }
         } else {
             simAtBase = liveAtBase;
@@ -1413,6 +1420,9 @@ try {
                 // pass must still emit a queue so downstream knows the user
                 // moved, but the tail EOD return is suppressed below.
                 enqueueTypedRow({ rowType: "WALK", title: evTitle, coords: evCoords, mode: "WALK", displayTime: state.time, departTime: evEnd, pitstopState: "false", apiTimeType: "DEPART", apiTimeUnix: state.time, evId: evId, evLoc: evLoc, engineLateMins: 0, currentLegStable: true, dropinStatusFlag: "none", safeDesc: encodeURIComponent(evDesc), adHoc: [], departurePolicy: "JIT", planningDay: chainPlanningDay });
+                // The end marker of a calendar stay (Alpha sets its deadline)
+                // completes a planned day, so the EOD policy permits a return.
+                if (/_OUT$/.test(evId) && forceSeconds(ev.deadline) > 0) plannedEventSeen = true;
                 continue;
             }
 
