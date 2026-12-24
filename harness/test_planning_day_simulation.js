@@ -89,7 +89,7 @@ const adHocBase = [nowSec - SECONDS_PER_HOUR, nowSec + LOOKAHEAD_DAYS * SECONDS_
 // Alpha reads %ce_title%i etc. (no underscore) — TASKER_SETUP.md §3.1 naming.
 const calendarLocals = {
   ce_event_id1: 'work_abc_kx8f00', ce_title1: 'Work', ce_description1: '',
-  ce_start_time1: String((nowSec + 4 * SECONDS_PER_HOUR) * 1000), ce_end_time1: String((nowSec + 12 * SECONDS_PER_HOUR) * 1000),
+  ce_start_time1: String((nowSec + 6 * SECONDS_PER_HOUR) * 1000), ce_end_time1: String((nowSec + 12 * SECONDS_PER_HOUR) * 1000),
   ce_location1: 'work', ce_calendar1: 'Personal',
   ce_event_id2: 'shop_d1_m5xg00', ce_title2: 'Shop', ce_description2: '#dropin',
   ce_start_time2: String((nowSec + 2 * SECONDS_PER_HOUR) * 1000), ce_end_time2: String((nowSec + 3 * SECONDS_PER_HOUR) * 1000),

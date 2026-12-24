@@ -37,6 +37,8 @@ var STATE_CMD_GEN_REGEX = /^gen:\d{10}:[0-9a-f]{4}$/;
 var STATE_CMD_ID_SUFFIX_MIN = 1e9;
 var STATE_CMD_ID_SUFFIX_MAX = 2.5e9;
 var STATE_CMD_ID_REGEX = /^([0-9A-Za-z_]+)_([0-9A-Za-z]+)$/;
+// <occurrenceId>_IN / _OUT: arrival/departure marker of a base event (Alpha).
+var STATE_CMD_BASE_EVENT_MARKER_REGEX = /_(?:IN|OUT)$/;
 var HANDLER_WRITER = "Manual Action Handler";
 var HANDLER_SCHEMA_VERSION = 1;
 var HANDLER_EXPIRY_SECS = 4 * 3600;
@@ -122,9 +124,10 @@ function isNonEmptyString(v) { return typeof v === "string" && v.length > 0; }
 // [ID-2] Strict occurrence-ID check: <coreId>_<base36StartUnix> via lastIndexOf.
 function parseOccurrenceId(rawId) {
   if (!isNonEmptyString(rawId)) return { ok: false, reason: "empty_id" };
-  const lastSep = rawId.lastIndexOf("_");
-  if (lastSep <= 0 || lastSep === rawId.length - 1) return { ok: false, reason: "malformed_format" };
-  const match = STATE_CMD_ID_REGEX.exec(rawId);
+  const occurrenceId = rawId.replace(STATE_CMD_BASE_EVENT_MARKER_REGEX, "");
+  const lastSep = occurrenceId.lastIndexOf("_");
+  if (lastSep <= 0 || lastSep === occurrenceId.length - 1) return { ok: false, reason: "malformed_format" };
+  const match = STATE_CMD_ID_REGEX.exec(occurrenceId);
   if (!match) return { ok: false, reason: "malformed_format" };
   const suffixNum = parseInt(match[2], 36);
   if (isNaN(suffixNum) || suffixNum < STATE_CMD_ID_SUFFIX_MIN || suffixNum >= STATE_CMD_ID_SUFFIX_MAX) return { ok: false, reason: "invalid_suffix" };

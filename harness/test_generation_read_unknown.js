@@ -217,7 +217,9 @@ try {
   const env = JSON.parse(store.locals['block_queue']);
   assert.strictEqual(env.schemaVersion, 1, 'envelope schema must be unchanged');
   assert.deepStrictEqual(env.rows, [], 'unreadable master must withhold rows');
-  assert.strictEqual(env.stepConflict, 'ITINERARY_READ_UNKNOWN', 'degradation must be flagged via stepConflict');
+  const conflict = JSON.parse(env.stepConflict);
+  assert.strictEqual(conflict.code, 'ITINERARY_READ_UNKNOWN', 'degradation must be flagged via stepConflict');
+  assert(conflict.config && conflict.menu.labels.length === conflict.menu.s.length, 'the prompt task needs a JSON menu');
   assert(Array.isArray(env.notifications), 'notifications must stay an array');
 } catch (e) { fail('sandbox-unknown-master: ' + e.message); }
 

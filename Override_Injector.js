@@ -21,17 +21,22 @@ if (DATA_ROOT.charAt(DATA_ROOT.length - 1) !== "/") { DATA_ROOT += "/"; }
 const ID_SUFFIX_MIN_UNIX = 1e9;
 const ID_SUFFIX_MAX_UNIX = 2.5e9;
 const ID_OCCURRENCE_REGEX = /^([0-9A-Za-z_]+)_([0-9A-Za-z]+)$/;
+// Alpha mints <occurrenceId>_IN / _OUT for the arrival and departure of a base
+// event. The marker is structural, so it is removed before the suffix decode;
+// callers keep the full rawId as the key.
+const ID_BASE_EVENT_MARKER_REGEX = /_(?:IN|OUT)$/;
 
 function parseOccurrenceId(rawId, component) {
     component = component || "ID_Parser";
     if (typeof rawId !== "string" || rawId.length === 0) {
         return rejectOccurrenceId(rawId, "empty_id", component);
     }
-    const lastSep = rawId.lastIndexOf("_");
-    if (lastSep <= 0 || lastSep === rawId.length - 1) {
+    const occurrenceId = rawId.replace(ID_BASE_EVENT_MARKER_REGEX, "");
+    const lastSep = occurrenceId.lastIndexOf("_");
+    if (lastSep <= 0 || lastSep === occurrenceId.length - 1) {
         return rejectOccurrenceId(rawId, "malformed_format", component);
     }
-    const match = ID_OCCURRENCE_REGEX.exec(rawId);
+    const match = ID_OCCURRENCE_REGEX.exec(occurrenceId);
     if (!match) {
         return rejectOccurrenceId(rawId, "malformed_format", component);
     }

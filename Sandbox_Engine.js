@@ -85,6 +85,12 @@ const DEFAULT_GENERATION_ID = "gen:0:0000"; // generationId fallback
 const DEFAULT_DAILY_WALK_METERS = 0;   // Daily_Walk_Meters fallback
 const HOLD_UNTIL_UNSET_SECS = 0;       // TDS_Hold_Until fallback
 const TOD_UNSET_SENTINEL = -999;       // route-cache tod unset sentinel
+const MODE_TEXT_LINK_REGEX = /(?:https?:\/\/|www\.)\S+|\b[\w-]+(?:\.[\w-]+)+(?:\/\S*)?/gi; // links and host names
+const UNREADABLE_PLAN_MENU = JSON.stringify({
+    code: "ITINERARY_READ_UNKNOWN",
+    config: { notify: true, notifyTitle: "Plan not readable", notifyText: "The itinerary files cannot be read. No trips were planned." },
+    menu: { title: "⚠️ The itinerary files cannot be read", labels: ["Try again", "Stop"], s: ["TDS_Sync", "HALT_ENGINE"] }
+}); // stepConflict is always a JSON menu for the prompt task
 
 let ovrRaw = "";
 try { ovrRaw = readFile(DATA_ROOT + "TDS_Overrides.json") || "{}"; } catch(e) {
@@ -157,6 +163,7 @@ function hasExactOverride(occId, field, value) {
     if (field === "skip") return entry.skip === true;
     if (field === "ignoreLateness") return entry.ignoreLateness === true;
     if (field === "ignoreWalk") return entry.ignoreWalk === true;
+    if (field === "ignoreParadox") return entry.ignoreParadox === true;
     return false;
 }
 // Exact-row membership over CSV rows and in-memory accumulators. A row matches
@@ -172,12 +179,12 @@ function csvHasOccurrence(csv, occId) {
     }
     return false;
 }
-// Lateness mode: a map-backed ignoreLateness entry is "shifted" (the map
-// carries no fixed/shifted distinction); legacy rows retain eventId~fixed /
-// ~shifted and are matched by exact row, so a decoy id can never satisfy it.
+// Lateness mode: a map-backed ignoreLateness entry carries latenessMode; an
+// entry without it is "shifted". Rows (eventId~fixed / ~shifted) are matched by
+// exact row, so a decoy id can never satisfy it.
 function getLatenessMode(evId, ignoredLatenessStr) {
     const entry = getOvrEntry(evId);
-    if (entry && entry.ignoreLateness === true) return "shifted";
+    if (entry && entry.ignoreLateness === true) return (entry.latenessMode === "fixed") ? "fixed" : "shifted";
     if (ignoredLatenessStr) {
         const rows = ignoredLatenessStr.split(",");
         for (let r = 0; r < rows.length; r++) {
@@ -212,6 +219,10 @@ function getSafeId(eventObj) {
 const ID_SUFFIX_MIN_UNIX = 1e9;
 const ID_SUFFIX_MAX_UNIX = 2.5e9;
 const ID_OCCURRENCE_REGEX = /^([0-9A-Za-z_]+)_([0-9A-Za-z]+)$/;
+// Alpha mints <occurrenceId>_IN / _OUT for the arrival and departure of a base
+// event. The marker is structural, so it is removed before the suffix decode;
+// callers keep the full rawId as the key.
+const ID_BASE_EVENT_MARKER_REGEX = /_(?:IN|OUT)$/;
 
 // Route metric conversion: metres to statute miles (INV-0.7 columns 17/18).
 const METERS_TO_MILES = 0.000621371;
@@ -226,11 +237,12 @@ function parseOccurrenceId(rawId, component) {
     if (typeof rawId !== "string" || rawId.length === 0) {
         return rejectOccurrenceId(rawId, "empty_id", component);
     }
-    const lastSep = rawId.lastIndexOf("_");
-    if (lastSep <= 0 || lastSep === rawId.length - 1) {
+    const occurrenceId = rawId.replace(ID_BASE_EVENT_MARKER_REGEX, "");
+    const lastSep = occurrenceId.lastIndexOf("_");
+    if (lastSep <= 0 || lastSep === occurrenceId.length - 1) {
         return rejectOccurrenceId(rawId, "malformed_format", component);
     }
-    const match = ID_OCCURRENCE_REGEX.exec(rawId);
+    const match = ID_OCCURRENCE_REGEX.exec(occurrenceId);
     if (!match) {
         return rejectOccurrenceId(rawId, "malformed_format", component);
     }
@@ -353,7 +365,8 @@ function getTrimmedEnd(evId, rawEnd, start, trimRaw) {
 
 function isIdInChain(testId, chainStr) {
     if (!chainStr || chainStr.indexOf("~") === -1) return false;
-    let parts = chainStr.split("|");
+    // The handler projects chains as CSV rows; "|" is the legacy separator.
+    let parts = chainStr.split(/[|,]/);
     for (let c = 0; c < parts.length; c++) {
         let cParts = parts[c].split("~");
         if (cParts.length !== 2) continue;
@@ -510,9 +523,12 @@ function calcMode(startCoords, targetCoords, evStartStr, evText, evId) {
     let safeId = (evId || evStartStr || "").trim(); 
     let forced = false; 
 
-    if (/(lift|#lift)/i.test(evText)) { mode = "LIFT"; forced = true; }
-    else if (/(transit|#transit)/i.test(evText)) { mode = "TRANSIT"; forced = true; }
-    else if (/(drive|#drive)/i.test(evText)) { mode = "DRIVE"; forced = true; }
+    // Whole words only, and never inside a link: "Weightlifting" or a
+    // drive.google.com URL must not force a mode.
+    let modeText = String(evText || "").replace(MODE_TEXT_LINK_REGEX, " ");
+    if (/\blift\b/i.test(modeText)) { mode = "LIFT"; forced = true; }
+    else if (/\btransit\b/i.test(modeText)) { mode = "TRANSIT"; forced = true; }
+    else if (/\bdrive\b/i.test(modeText)) { mode = "DRIVE"; forced = true; }
 
     if (safeId !== "") {
         if (hasExactOverride(safeId, "mode", "lift") || csvHasOccurrence(getOvr('Forced_Lifts'), safeId)) { mode = "LIFT"; forced = true; }
@@ -611,7 +627,7 @@ try {
         // REQ-5QUEUE-1: EOF is an empty-row envelope, never a bare token.
         // P1-2: an UNKNOWN master withholds rows and marks the degradation; a
         // genuinely empty day keeps stepConflict null.
-        setLocal('block_queue', JSON.stringify({ schemaVersion: TYPED_QUEUE_SCHEMA_VERSION, rows: [], eof: true, skipIdxUntil: (master.length + EOF_SKIP_OFFSET), stepConflict: masterReadable ? null : "ITINERARY_READ_UNKNOWN", notifications: [] }));
+        setLocal('block_queue', JSON.stringify({ schemaVersion: TYPED_QUEUE_SCHEMA_VERSION, rows: [], eof: true, skipIdxUntil: (master.length + EOF_SKIP_OFFSET), stepConflict: masterReadable ? null : UNREADABLE_PLAN_MENU, notifications: [] }));
         setLocal('is_drive_block', "false");
     } else {
         let nowSec = Math.floor(Date.now() / 1000);
@@ -733,7 +749,7 @@ try {
                             const todayLabel = localPlanningDay(nowSec);
                             Object.keys(trips).forEach(function (tid) {
                                 const t = trips[tid];
-                                if (t && (t.lifecycleState === 'IN_PROGRESS' || t.lifecycleState === 'ARRIVED') && t.currentPlanningDay === todayLabel) {
+                                if (t && (t.lifecycleState === 'IN_PROGRESS' || t.lifecycleState === 'ARRIVED') && (t.currentPlanningDay || t.planningDay) === todayLabel) {
                                     activeManualTrips.push(tid);
                                 }
                             });
@@ -857,12 +873,15 @@ try {
         }
 
         let baseArrivalUnix = parseInt(global('Base_Arrival_Unix'), 10) || nowSec;
-        let snapLoc = snapCoords(local('virtual_loc') || "0,0", master, master[idx-1] ? master[idx-1].coords : null);
-        let snapCar = snapCoords(local('vcar_loc') || "0,0", master, null);
+        // A block after the first starts from the simulated end of the block
+        // before it, never from the live location.
+        const isContinuation = (local('tds_sim_next_idx') === String(idx));
+        let snapLoc = snapCoords((isContinuation ? local('tds_sim_loc') : local('virtual_loc')) || "0,0", master, master[idx-1] ? master[idx-1].coords : null);
+        let snapCar = snapCoords((isContinuation ? local('tds_sim_car') : local('vcar_loc')) || "0,0", master, null);
 
-        let state = { time: forceSeconds(local('virtual_time')) || nowSec, loc: snapLoc.coords, carLoc: snapCar.coords, isStableOrigin: snapLoc.snapped };
+        let state = { time: forceSeconds(local(isContinuation ? 'tds_sim_time' : 'virtual_time')) || nowSec, loc: snapLoc.coords, carLoc: snapCar.coords, isStableOrigin: isContinuation || snapLoc.snapped };
         
-        if (idx === 1) {
+        if (idx === 1 && !isContinuation) {
             state.time = Math.max(state.time, nowSec + SIM_MIN_ADVANCE_SECS);
         }
 
@@ -1059,9 +1078,11 @@ try {
 
         const liveAtBase = (global('User_At_Base') === "true");
         const currentStatus = (global('Current_Status') || "").trim();
-        const activeInProgress = /^(Driving|Walking|Public Transport|Lift)/i.test(currentStatus);
+        const activeInProgress = !isContinuation && /^(Driving|Walking|Public Transport|Lift)/i.test(currentStatus);
 
-        if (oldItin.length > 0) {
+        if (isContinuation) {
+            simAtBase = (local('tds_sim_at_base') === "true");
+        } else if (oldItin.length > 0) {
             let aLeg = oldItin[oldItin.length - 1];
             const priorLegAtBase = (aLeg.mode === "EOD_RETURN" || aLeg.pitstopState === "end_of_day") ? "true" : "false";
             if (activeInProgress) {
@@ -1080,7 +1101,9 @@ try {
                 }
                 simAtBase = true;
             } else {
-                simAtBase = (priorLegAtBase === "true");
+                // A known live "false" outranks the previous plan; the plan's
+                // last leg is evidence only when the live value is not set.
+                simAtBase = (global('User_At_Base') !== "false") && (priorLegAtBase === "true");
             }
         } else {
             simAtBase = liveAtBase;
@@ -1089,7 +1112,9 @@ try {
         // Slice A: explicit SCH-3 origin source for the head leg, derived
         // from pass state only — never from event-id suffix inference.
         let passOriginSource = "LEGACY_ITINERARY_FALLBACK";
-        if (activeInProgress) {
+        if (isContinuation) {
+            passOriginSource = "CONFIRMED_LAST_DESTINATION";
+        } else if (activeInProgress) {
             passOriginSource = "ACTIVE_PLANNED_TRIP";
         } else if (liveAtBase) {
             passOriginSource = "LIVE_BASE";
@@ -1115,7 +1140,7 @@ try {
         // Only rebind for the first leg of this pass; chain math carries
         // state.loc forward after the first emission. The live base is a stable
         // origin, so the first leg is eligible for JIT planning.
-        if (oldItin.length > 0 && liveAtBase && !activeInProgress) {
+        if (!isContinuation && oldItin.length > 0 && liveAtBase && !activeInProgress) {
             state.loc = getBase(state.time).coords;
             state.isStableOrigin = true;
         }
@@ -1195,7 +1220,7 @@ try {
                 let adHocObj = getRemainingStops(sEvId, sDesc, completedStopsRaw);
                 travelSecs += adHocObj.secs;
 
-                let testTime = sTime + recSecs + travelSecs;
+                let testTime = sTime + travelSecs; // travelSecs already includes recSecs
                 if (m === endIndex) return testTime;
                 
                 let sEvEnd = getTrimmedEnd(sEvId, forceSeconds(sEv.end), sEvStart, trimmedEventsRaw);
@@ -1297,7 +1322,13 @@ try {
             return JSON.stringify({ config: { notify: false }, menu: { title: titleStr, labels: labelsArr, s: payloadsArr } });
         }
 
+        // Learned default modes applied this pass, by exact occurrence id.
+        const appliedDefaultModes = {};
+
         for (let i = idx; i <= master.length; i++) {
+            const blockModeAtEntry = blockMode;
+            const dailyWalkAtEntry = dailyWalkDist;
+            const wasDropin = master[i - 1].isDropin;
             let ev = master[i - 1]; let evStart = forceSeconds(ev.start); 
             let evCoords = ev.coords || "0,0"; let evStartStr = ev.start ? ev.start.toString() : "";
             let evTitle = (ev.title || "Event").replace(/^(Start:|End:)\s*/i, "");
@@ -1482,7 +1513,9 @@ try {
                         
                         evStartTarget = Math.min(strictAnchor, closeUnix - (ev.duration || 1800));
                         
-                        if (evStartTarget < openUnix) {
+                        if (evStartTarget < openUnix && hasExactOverride(evId, "ignoreParadox")) {
+                            evStartTarget = openUnix; // the user accepted the wait
+                        } else if (evStartTarget < openUnix) {
                             let dayTag = getDayPrefix(evStart, nowSec);
                             let paradoxMenu = {
                                 title: "⚠️ [" + dayTag + "] Early Drop-in Paradox: " + evTitle.replace(/[~|,]/g, ""),
@@ -1507,6 +1540,10 @@ try {
             if (evDeadline <= state.time || csvHasOccurrence(skippedEvents, evId) || hasExactOverride(evId, "skip")) { skipIdx = i + 1; continue; }
             
             let routeToEv = calcMode(state.loc, evCoords, evStartStr, evText, evId);
+            if (Object.prototype.hasOwnProperty.call(appliedDefaultModes, evId)) {
+                routeToEv.mode = appliedDefaultModes[evId];
+                routeToEv.isForced = true;
+            }
             if (routeToEv.isForced) isBypassed = true;
 
             let arrivalSkipRadius = routeToEv.isForced ? ARRIVAL_SKIP_FORCED_RADIUS_M : ARRIVAL_SKIP_RADIUS_M;
@@ -1627,7 +1664,7 @@ try {
             // [ID-2] Strict occurrence-ID parsing (inlined copy; canonical: ID_Parser.js).
             // Reject malformed/out-of-range IDs; rejected events are skipped.
             const parsedId = parseOccurrenceId(evId, "Sandbox");
-            if (!parsedId.ok) continue;
+            if (!parsedId.ok) { skipIdx = i + 1; continue; }
             const coreId = parsedId.coreId;
             let routeSig = originLeg + "^" + evCoords;
             let routineKey = coreId + "^" + routeSig; 
@@ -1744,11 +1781,14 @@ try {
                     let clrAction = "TDS_CLEAR_DEFAULT|" + routineKey + "^" + defMode;
                     notifQueue.push("Auto-Routed: " + safeUIEvTitle + "|" + notifText + "|" + clrAction + "|" + coreId);
                     
-                    let ovrObj = {}; ovrObj[i] = { mode: defMode };
-                    let simDef = simulateScenario(i, ovrObj);
-                    
-                    if (defMode === "DRIVE") enqueueTypedRow({ rowType: "FORCED_DRIVE", title: evTitle, coords: evCoords, mode: "DRIVE", displayTime: evStart, departTime: evStart, pitstopState: "false", apiTimeType: "DEPART", apiTimeUnix: evStart, evId: evId, evLoc: evLoc, engineLateMins: 0, currentLegStable: false, dropinStatusFlag: "none", safeDesc: safeUIEvTitle, adHoc: [], departurePolicy: "ASAP", planningDay: chainPlanningDay });
-                    isBypassed = true;
+                    // Plan this leg again from the same start state, now in the
+                    // learned mode, so its times and queue row agree.
+                    appliedDefaultModes[evId] = defMode;
+                    blockMode = blockModeAtEntry;
+                    dailyWalkDist = dailyWalkAtEntry;
+                    ev.isDropin = wasDropin;
+                    i--;
+                    continue;
                 }
                 
                 if (!isBypassed) {
@@ -1914,12 +1954,12 @@ try {
             let windowEndLimit = evEnd;
             if (nowSec >= windowStartLimit && nowSec <= windowEndLimit) isWithinTravelWindow = true;
 
-            if (i === 1 && idx === 1 && isWithinTravelWindow && (resolvedStatus.indexOf("Driving") !== -1 || resolvedStatus.indexOf("Walking") !== -1 || resolvedStatus.indexOf("Public Transport") !== -1 || resolvedStatus.indexOf("Lift") !== -1)) {
+            if (i === 1 && idx === 1 && !isContinuation && isWithinTravelWindow && (resolvedStatus.indexOf("Driving") !== -1 || resolvedStatus.indexOf("Walking") !== -1 || resolvedStatus.indexOf("Public Transport") !== -1 || resolvedStatus.indexOf("Lift") !== -1)) {
                 apiTimeType = "ACTIVE_TRAVEL";
             }
 
             let holdUntil = parseInt(global('TDS_Hold_Until'), 10) || HOLD_UNTIL_UNSET_SECS;
-            if (i === idx && holdUntil > nowSec) {
+            if (i === idx && !isContinuation && holdUntil > nowSec) {
                 trueDepartureTime = Math.max(trueDepartureTime, holdUntil);
             }
 
@@ -2010,13 +2050,22 @@ try {
         }
         stagedReducerCommands = [];
 
+        // The next block of this pass starts where this block ended. The
+        // index binds the state to that block, so a new pass never reads it.
+        const hasConflict = (stepConflict !== "");
+        setLocal('tds_sim_next_idx', hasConflict ? "" : String(skipIdx));
+        setLocal('tds_sim_time', String(state.time));
+        setLocal('tds_sim_loc', state.loc);
+        setLocal('tds_sim_car', state.carLoc);
+        setLocal('tds_sim_at_base', simAtBase ? "true" : "false");
+
         // REQ-5QUEUE-1: the typed queue envelope — rows, EOF flag and the
         // skip/conflict/notification controls travel as one JSON document.
         // Tasker Variable Split never processes it; the Compiler parses it.
         setLocal('block_queue', JSON.stringify({
             schemaVersion: TYPED_QUEUE_SCHEMA_VERSION,
             rows: queue,
-            eof: false,
+            eof: hasConflict, // an unresolved conflict ends the block loop
             skipIdxUntil: skipIdx,
             stepConflict: (stepConflict === "") ? null : stepConflict,
             notifications: notifQueue

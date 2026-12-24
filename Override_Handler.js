@@ -50,6 +50,10 @@ var FUTURE_EXCLUSION_SECS = 12 * 3600;   // 12-hour future exclusion
 var ID_SUFFIX_MIN_UNIX = 1e9;
 var ID_SUFFIX_MAX_UNIX = 2.5e9;
 var OVERRIDE_REGEX = /^([0-9a-zA-Z_]+)_([0-9a-zA-Z]+)$/;
+// Alpha mints <occurrenceId>_IN / _OUT for the arrival and departure of a base
+// event. The marker is structural, so it is removed before the suffix decode;
+// callers keep the full rawId as the key.
+var OVERRIDE_BASE_EVENT_MARKER_REGEX = /_(?:IN|OUT)$/;
 
 // A categorized occurrence is proposed as a learned default only when the
 // same exact route/mode has been seen this many times.
@@ -65,8 +69,9 @@ var CATEGORY_GROUP_PITSTOP = ["Skipped_Pitstops", "Forced_Pitstops"];
 var CATEGORY_GROUP_STATE = ["Skipped_Events", "Trimmed_Events"];
 var CATEGORY_GROUP_LATE = ["Ignored_Lateness"];
 var CATEGORY_GROUP_WALK = ["Ignored_Walks"];
+var CATEGORY_GROUP_PARADOX = ["Ignored_Paradoxes"];
 
-var ALL_CATEGORY_ARRAYS = CATEGORY_GROUP_MODE.concat(CATEGORY_GROUP_PITSTOP, CATEGORY_GROUP_STATE, CATEGORY_GROUP_LATE, CATEGORY_GROUP_WALK);
+var ALL_CATEGORY_ARRAYS = CATEGORY_GROUP_MODE.concat(CATEGORY_GROUP_PITSTOP, CATEGORY_GROUP_STATE, CATEGORY_GROUP_LATE, CATEGORY_GROUP_WALK, CATEGORY_GROUP_PARADOX);
 
 // Schema-v2 eventOverride fields keyed by category array (materialize + sync).
 var MODE_FIELD_BY_ARRAY = {
@@ -77,6 +82,8 @@ var ARRAY_BY_MODE_FIELD = {
   "lift": "Forced_Lifts", "transit": "Forced_Transit", "walk": "Forced_Walks",
   "drive": "Forced_Drives", "lift_chain": "Forced_Lift_Chains", "drive_chain": "Forced_Drive_Chains"
 };
+var CHAIN_MODE_FIELDS = { "lift_chain": true, "drive_chain": true };
+var LATENESS_MODES = { "fixed": true, "shifted": true };
 
 function nowSec() { return Math.floor(Date.now() / 1000); }
 
@@ -134,11 +141,12 @@ function parseOccurrenceId(rawId, component) {
   if (typeof rawId !== "string" || rawId.length === 0) {
     return rejectId(rawId, "empty_id", component);
   }
-  const lastSep = rawId.lastIndexOf("_");
-  if (lastSep <= 0 || lastSep === rawId.length - 1) {
+  const occurrenceId = rawId.replace(OVERRIDE_BASE_EVENT_MARKER_REGEX, "");
+  const lastSep = occurrenceId.lastIndexOf("_");
+  if (lastSep <= 0 || lastSep === occurrenceId.length - 1) {
     return rejectId(rawId, "malformed_format", component);
   }
-  const match = OVERRIDE_REGEX.exec(rawId);
+  const match = OVERRIDE_REGEX.exec(occurrenceId);
   if (!match) {
     return rejectId(rawId, "malformed_format", component);
   }
@@ -263,7 +271,7 @@ function handler(op, payload) {
 // --- Schema-v2 materialization and projection sync -------------------------
 
 function emptyOverrideEntry() {
-  return { mode: null, skip: false, trimmedEndUnix: null, pitstop: null, ignoreLateness: null, ignoreWalk: false };
+  return { mode: null, skip: false, trimmedEndUnix: null, pitstop: null, ignoreLateness: null, ignoreWalk: false, chainEndId: null, latenessMode: null, ignoreParadox: false };
 }
 
 function appendCsvItem(csv, item) {
@@ -280,33 +288,55 @@ function materializeEventOverrides(ovr) {
     const csv = ovr[arr] || "";
     const items = csv.split(",");
     for (let i = 0; i < items.length; i++) {
-      const occId = items[i].trim();
+      // A projected row is "<occId>" or "<occId>~<detail>" (trim end, chain end
+      // id, or lateness mode).
+      const rowParts = items[i].trim().split("~");
+      const occId = rowParts[0].trim();
+      const detail = (rowParts[1] || "").trim();
       if (!occId) continue;
       if (!hasExactKey(ovr.eventOverrides, occId)) ovr.eventOverrides[occId] = emptyOverrideEntry();
       const entry = ovr.eventOverrides[occId];
       const modeField = MODE_FIELD_BY_ARRAY[arr];
-      if (modeField) entry.mode = modeField;
+      if (modeField) { entry.mode = modeField; if (CHAIN_MODE_FIELDS[modeField]) entry.chainEndId = detail || null; }
       else if (arr === "Skipped_Pitstops") entry.pitstop = "skipped";
       else if (arr === "Forced_Pitstops") entry.pitstop = "forced";
       else if (arr === "Skipped_Events") entry.skip = true;
-      else if (arr === "Trimmed_Events") entry.trimmedEndUnix = 0; // legacy trim, end time unknown
-      else if (arr === "Ignored_Lateness") entry.ignoreLateness = true;
+      else if (arr === "Trimmed_Events") entry.trimmedEndUnix = toTrimEndUnix(detail) || 0; // 0 = legacy trim, end time unknown
+      else if (arr === "Ignored_Lateness") { entry.ignoreLateness = true; entry.latenessMode = toLatenessMode(detail); }
       else if (arr === "Ignored_Walks") entry.ignoreWalk = true;
+      else if (arr === "Ignored_Paradoxes") entry.ignoreParadox = true;
     }
   });
+}
+
+function toTrimEndUnix(value) {
+  const n = Math.floor(Number(value));
+  return (isFinite(n) && n >= ID_SUFFIX_MIN_UNIX && n < ID_SUFFIX_MAX_UNIX) ? n : null;
+}
+
+function toLatenessMode(value) {
+  const mode = String(value || "").trim().toLowerCase();
+  return hasExactKey(LATENESS_MODES, mode) ? mode : null;
+}
+
+// Projected row: the exact occurrence id, plus the detail that the readers
+// need ("<id>~<endUnix>", "<startId>~<endId>", "<id>~fixed|shifted").
+function projectedRow(occId, detail) {
+  return detail ? (occId + "~" + detail) : occId;
 }
 
 function syncProjections(ovr) {
   ALL_CATEGORY_ARRAYS.forEach(function (arr) { ovr[arr] = ""; });
   Object.keys(ovr.eventOverrides || {}).forEach(function (occId) {
     const entry = ovr.eventOverrides[occId];
-    if (entry.mode) ovr[ARRAY_BY_MODE_FIELD[entry.mode]] = appendCsvItem(ovr[ARRAY_BY_MODE_FIELD[entry.mode]], occId);
+    if (entry.mode) ovr[ARRAY_BY_MODE_FIELD[entry.mode]] = appendCsvItem(ovr[ARRAY_BY_MODE_FIELD[entry.mode]], projectedRow(occId, CHAIN_MODE_FIELDS[entry.mode] ? entry.chainEndId : null));
     if (entry.pitstop === "skipped") ovr["Skipped_Pitstops"] = appendCsvItem(ovr["Skipped_Pitstops"], occId);
     else if (entry.pitstop === "forced") ovr["Forced_Pitstops"] = appendCsvItem(ovr["Forced_Pitstops"], occId);
     if (entry.skip) ovr["Skipped_Events"] = appendCsvItem(ovr["Skipped_Events"], occId);
-    if (hasTrimmedEnd(entry)) ovr["Trimmed_Events"] = appendCsvItem(ovr["Trimmed_Events"], occId);
-    if (entry.ignoreLateness) ovr["Ignored_Lateness"] = appendCsvItem(ovr["Ignored_Lateness"], occId);
+    if (hasTrimmedEnd(entry)) ovr["Trimmed_Events"] = appendCsvItem(ovr["Trimmed_Events"], projectedRow(occId, entry.trimmedEndUnix));
+    if (entry.ignoreLateness) ovr["Ignored_Lateness"] = appendCsvItem(ovr["Ignored_Lateness"], projectedRow(occId, entry.latenessMode));
     if (entry.ignoreWalk) ovr["Ignored_Walks"] = appendCsvItem(ovr["Ignored_Walks"], occId);
+    if (entry.ignoreParadox) ovr["Ignored_Paradoxes"] = appendCsvItem(ovr["Ignored_Paradoxes"], occId);
   });
 }
 
@@ -375,12 +405,14 @@ function categoryGroupFor(overrideKey) {
   if (CATEGORY_GROUP_STATE.indexOf(overrideKey) !== -1) return CATEGORY_GROUP_STATE;
   if (CATEGORY_GROUP_LATE.indexOf(overrideKey) !== -1) return CATEGORY_GROUP_LATE;
   if (CATEGORY_GROUP_WALK.indexOf(overrideKey) !== -1) return CATEGORY_GROUP_WALK;
+  if (CATEGORY_GROUP_PARADOX.indexOf(overrideKey) !== -1) return CATEGORY_GROUP_PARADOX;
   return null;
 }
 
 function modifierCategory(modifier) {
   if (modifier.indexOf("IGNORELATENESS") !== -1) return "LATENESS";
   if (modifier.indexOf("IGNOREWALK") !== -1) return "WALK";
+  if (modifier.indexOf("IGNOREPARADOX") !== -1) return "PARADOX";
   if (modifier.indexOf("SKIP") !== -1 || modifier.indexOf("TRIM") !== -1) return "STATE";
   if (modifier.indexOf("PITSTOP") !== -1) return "PITSTOP";
   return "MODE";
@@ -398,7 +430,7 @@ function categorizedWipe(ovr, overrideKey, targetId) {
     const other = group[i];
     if (other === overrideKey) continue;
     const modeField = MODE_FIELD_BY_ARRAY[other];
-    if (modeField) { if (entry.mode === modeField) entry.mode = null; }
+    if (modeField) { if (entry.mode === modeField) { entry.mode = null; entry.chainEndId = null; } }
     else if (other === "Skipped_Pitstops" || other === "Forced_Pitstops") { if (entry.pitstop === (other === "Skipped_Pitstops" ? "skipped" : "forced")) entry.pitstop = null; }
     else if (other === "Skipped_Events") { entry.skip = false; }
     else if (other === "Trimmed_Events") { entry.trimmedEndUnix = null; }
@@ -408,7 +440,7 @@ function categorizedWipe(ovr, overrideKey, targetId) {
 }
 
 function isEmptyOverrideEntry(entry) {
-  return !entry.mode && !entry.skip && !hasTrimmedEnd(entry) && !entry.pitstop && !entry.ignoreLateness && !entry.ignoreWalk;
+  return !entry.mode && !entry.skip && !hasTrimmedEnd(entry) && !entry.pitstop && !entry.ignoreLateness && !entry.ignoreWalk && !entry.ignoreParadox;
 }
 
 // null/undefined = not trimmed; 0 = legacy trim with unknown end time;
@@ -427,18 +459,20 @@ function entryHasCategory(entry, overrideKey) {
   if (overrideKey === "Trimmed_Events") return hasTrimmedEnd(entry);
   if (overrideKey === "Ignored_Lateness") return entry.ignoreLateness === true;
   if (overrideKey === "Ignored_Walks") return entry.ignoreWalk === true;
+  if (overrideKey === "Ignored_Paradoxes") return entry.ignoreParadox === true;
   return false;
 }
 
 function applyCategory(entry, overrideKey, cmd) {
   const modeField = MODE_FIELD_BY_ARRAY[overrideKey];
-  if (modeField) entry.mode = modeField;
+  if (modeField) { entry.mode = modeField; entry.chainEndId = (CHAIN_MODE_FIELDS[modeField] && cmd && cmd.chainEndId) || null; }
   else if (overrideKey === "Skipped_Pitstops") entry.pitstop = "skipped";
   else if (overrideKey === "Forced_Pitstops") entry.pitstop = "forced";
   else if (overrideKey === "Skipped_Events") entry.skip = true;
-  else if (overrideKey === "Trimmed_Events") entry.trimmedEndUnix = cmd && cmd.trimmedEndUnix ? cmd.trimmedEndUnix : nowSec();
-  else if (overrideKey === "Ignored_Lateness") entry.ignoreLateness = true;
+  else if (overrideKey === "Trimmed_Events") entry.trimmedEndUnix = toTrimEndUnix(cmd && cmd.trimmedEndUnix) || nowSec();
+  else if (overrideKey === "Ignored_Lateness") { entry.ignoreLateness = true; entry.latenessMode = toLatenessMode(cmd && cmd.latenessMode); }
   else if (overrideKey === "Ignored_Walks") entry.ignoreWalk = true;
+  else if (overrideKey === "Ignored_Paradoxes") entry.ignoreParadox = true;
 }
 
 // Learn a categorized history entry (one per category per route). Returns the
@@ -478,12 +512,13 @@ function commandApplyOverride(cmd) {
   if (existing && entryHasCategory(existing, overrideKey)) {
     // Toggle OFF: remove only the exact key from the exact category.
     const modeField = MODE_FIELD_BY_ARRAY[overrideKey];
-    if (modeField) existing.mode = null;
+    if (modeField) { existing.mode = null; existing.chainEndId = null; }
     else if (overrideKey === "Skipped_Pitstops" || overrideKey === "Forced_Pitstops") existing.pitstop = null;
     else if (overrideKey === "Skipped_Events") existing.skip = false;
     else if (overrideKey === "Trimmed_Events") existing.trimmedEndUnix = null;
-    else if (overrideKey === "Ignored_Lateness") existing.ignoreLateness = null;
+    else if (overrideKey === "Ignored_Lateness") { existing.ignoreLateness = null; existing.latenessMode = null; }
     else if (overrideKey === "Ignored_Walks") existing.ignoreWalk = false;
+    else if (overrideKey === "Ignored_Paradoxes") existing.ignoreParadox = false;
     if (isEmptyOverrideEntry(existing)) delete ovr.eventOverrides[targetId];
     actionTaken = "Removed";
   } else {
