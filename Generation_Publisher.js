@@ -198,15 +198,19 @@ function manifest(genId, previous, counts, state, history, activeOverride) {
 function publish(candidate) {
   let previousId = null;
   let genId = null;
+  let history = [];
   try {
+    const prior = readJson(PHASE2_MANIFEST_PATH);
+    // A failed manifest still names the last committed generation. Keep that
+    // pointer, so repeated failures never lose the readable plan.
+    if (prior && prior.state === "committed") previousId = prior.activeGeneration || prior.generationId;
+    else if (prior && prior.state === "failed") previousId = prior.previousGeneration || null;
+    history = prior && Array.isArray(prior.generationHistory) ? prior.generationHistory.slice() : [];
     if (!candidate || !Array.isArray(candidate.events) || !Array.isArray(candidate.master) || !Array.isArray(candidate.itinerary)) {
       logEvent("error", "GENERATION_VALIDATION_FAILED", null, { reason: "candidate invalid" });
       throw new Error("PUBLISH_CANDIDATE_INVALID");
     }
     genId = mintId();
-    const prior = readJson(PHASE2_MANIFEST_PATH);
-    previousId = prior && prior.state === "committed" ? prior.activeGeneration || prior.generationId : null;
-    const history = prior && Array.isArray(prior.generationHistory) ? prior.generationHistory.slice() : [];
     const counts = { events: candidate.events.length, master: candidate.master.length, itinerary: candidate.itinerary.length };
     const evtPath = pathFor(genId, "events");
     const mstPath = pathFor(genId, "master");
@@ -281,7 +285,7 @@ function publish(candidate) {
     setGlobal("TDS_Active_Generation", "");
     logEvent("error", "GENERATION_VALIDATION_FAILED", null, { reason: e.message });
     try {
-      writeWithReadback(PHASE2_MANIFEST_PATH, JSON.stringify(manifest(genId, previousId, { events: 0, master: 0, itinerary: 0 }, "failed", [], previousId)), null);
+      writeWithReadback(PHASE2_MANIFEST_PATH, JSON.stringify(manifest(genId, previousId, { events: 0, master: 0, itinerary: 0 }, "failed", history, previousId)), null);
     } catch (mErr) {}
     throw e;
   }

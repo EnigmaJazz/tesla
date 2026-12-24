@@ -344,6 +344,9 @@ function rcmRollupMeasurement(entries, trip, nowSec) {
         if (zombieTracker[zKey]) continue; // legacy: a second same-bucket match is dropped
         zombieTracker[zKey] = true;
         matchFound = true;
+        // The entry takes the sample's bucket and day class, and readers reject
+        // an entry whose key does not name them, so the key moves with it.
+        const movedKey = rcmRouteKey(e.originCell, e.destinationCell, e.mode, tod, dayType);
         const oldMean = e.meanDurationSecs;
         const oldDist = e.distanceMiles;
         const oldM2 = e.m2;
@@ -362,10 +365,10 @@ function rcmRollupMeasurement(entries, trip, nowSec) {
           const newMean = oldMean + (delta / newN);
           const delta2 = finalDur - newMean;
           const newM2 = oldM2 + (delta * delta2);
-          updatedEntries[key] = rcmUpdatedEntry(e, Math.round(newMean), Math.round(newM2), newN, tod, dayType, nowSec);
+          updatedEntries[movedKey] = rcmUpdatedEntry(e, Math.round(newMean), Math.round(newM2), newN, tod, dayType, nowSec);
         } else {
           const shockedN = Math.max(1, Math.floor(n / 2));
-          updatedEntries[key] = rcmUpdatedEntry(e, Math.round(oldMean), Math.round(oldM2), shockedN, tod, dayType, nowSec);
+          updatedEntries[movedKey] = rcmUpdatedEntry(e, Math.round(oldMean), Math.round(oldM2), shockedN, tod, dayType, nowSec);
         }
         continue;
       }

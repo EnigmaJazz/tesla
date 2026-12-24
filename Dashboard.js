@@ -413,6 +413,12 @@ try {
         setLocal('ui_pub_text', "Engine Idle");
     }
 
+    // The menu can route to base when no button is shown, so the target is
+    // always current.
+    setGlobal('TDS_Return_Coords', targetBaseCoords.join(","));
+    setGlobal('TDS_Return_Mode', "AUTO");
+    setGlobal('TDS_Return_Name', targetBaseLabel);
+
     if (distToBase > 200 && bLabels.length < 3) {
         var alreadyRoutingBase = false;
         if (total_legs > 0) {
@@ -434,9 +440,6 @@ try {
             var modeEmoji = targetMode === "DRIVE" ? "🚗" : (targetMode === "TRANSIT" ? "🚆" : "🚶");
 
             bLabels.push(modeEmoji + " Route " + targetBaseLabel); bActions.push("TDS_Return_Base"); 
-            setGlobal('TDS_Return_Coords', targetBaseCoords.join(","));
-            setGlobal('TDS_Return_Mode', "AUTO");
-            setGlobal('TDS_Return_Name', targetBaseLabel);
         }
     }
 

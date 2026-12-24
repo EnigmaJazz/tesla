@@ -293,6 +293,7 @@ try {
             compileTypedRow(queueRows[qi]);
             compiledRows++;
         }
+        if (queueRows.length === 0 && envelope.eof && envelope.stepConflict === null) retirePreviousPassLegs();
         flash(JSON.stringify({
             timestamp: Math.floor(Date.now() / 1000),
             generationId: global('TDS_Active_Generation') || null,
@@ -306,12 +307,42 @@ try {
 } catch(e) { flash(JSON.stringify({ timestamp: Math.floor(Date.now() / 1000), generationId: global('TDS_Active_Generation') || null,
         component: "Compiler", severity: "error", code: "COMPILER_CRASH", tripId: null, details: { message: String(e && e.message || e) } })); }
 
+// Identity of the running planning pass. The planning task stages it once per
+// pass, so legs of an earlier pass are never extended or published again.
+function currentPassId() {
+    const raw = String(local('tds_pass_id') || "").trim();
+    return (raw === "" || raw.indexOf("%") === 0) ? null : raw;
+}
+// Without a pass id (a caller that does not stage one) every leg is kept.
+function keepCurrentPass(legs, passId) {
+    return passId === null ? legs : legs.filter(leg => leg && leg.passId === passId);
+}
+// End of a pass: drop the legs that only an earlier pass planned, so an event
+// that left the calendar also leaves the itinerary.
+function retirePreviousPassLegs() {
+    const passId = currentPassId();
+    if (passId === null) return;
+    const itinerary = readActiveGeneration("itinerary");
+    const masterArr = readActiveGeneration("master");
+    if (itinerary === null || masterArr === null) {
+        flash(JSON.stringify({ timestamp: Math.floor(Date.now() / 1000), generationId: global('TDS_Active_Generation') || null,
+            component: "Compiler", severity: "error", code: "ITINERARY_READ_UNKNOWN", tripId: null, details: { source: itinerary === null ? "itinerary" : "master" } }));
+        return;
+    }
+    const kept = keepCurrentPass(itinerary, passId);
+    if (kept.length === itinerary.length) return;
+    flash(JSON.stringify({ timestamp: Math.floor(Date.now() / 1000), generationId: global('TDS_Active_Generation') || null,
+        component: "Compiler", severity: "INFO", code: "PREVIOUS_PASS_LEGS_RETIRED", tripId: null, details: { passId: passId, retired: itinerary.length - kept.length, kept: kept.length } }));
+    publishCandidate({ events: masterArr, master: masterArr, itinerary: kept });
+}
+
 // Phase 5: compile one typed row. Replaces the per-leg block_step1-21 local
 // reads with explicit TypedRow fields.
 function compileTypedRow(row) {
     const mode        = (row.mode || "WALK").toUpperCase().trim(); 
     const apiType     = (row.apiTimeType || "DEPART").trim(); 
     const dest        = (row.coords || "0,0").trim();
+    const passId      = currentPassId();
     const vTime       = parseInt(local('virtual_time'), 10) || Math.floor(Date.now() / 1000); 
     const evId        = (row.evId || "").trim(); 
     const apiUnix     = row.apiTimeUnix || vTime; 
@@ -445,7 +476,8 @@ function compileTypedRow(row) {
         actionType: actionType,
         apiUnix: apiUnix,
         planningDay: row.planningDay || null,
-        originSource: row.originSource || null
+        originSource: row.originSource || null,
+        passId: passId === null ? undefined : passId
     };
 
     let pendingCompilerRaw = readFile(DATA_ROOT + "Pending_Compiler.json") || "[]";
@@ -458,6 +490,9 @@ function compileTypedRow(row) {
         flash(JSON.stringify({ timestamp: Math.floor(Date.now() / 1000), generationId: global('TDS_Active_Generation') || null,
             component: "Compiler", severity: "warn", code: "PENDING_CHAIN_READ_FAILED", tripId: null, details: { reason: String(e && e.message || e) } }));
     }
+
+    // A chain that an aborted pass left behind must not lead this pass.
+    pendingChain = keepCurrentPass(Array.isArray(pendingChain) ? pendingChain : [], passId);
 
     // INV-0.1: assign the explicit departure policy before storing the leg.
     // Attached chains are always ASAP per spec §0.1; non-attached heads carry
@@ -498,6 +533,7 @@ function compileTypedRow(row) {
             }));
             return;
         }
+        itinerary = keepCurrentPass(itinerary, passId);
         if (itinerary.length > 0) {
             let prevLeg = itinerary[itinerary.length - 1];
             let prevArr = parseInt(prevLeg.arriveUnix, 10);
@@ -769,6 +805,7 @@ function compileTypedRow(row) {
                 departurePolicy: leg.departurePolicy,
                 planningDay: leg.planningDay,
                 originSource: leg.originSource,
+                passId: leg.passId,
                 departUnix: leg.actualDeparture,
                 arriveUnix: leg.actualArrival,
                 durationSecs: leg.durationSecs,
