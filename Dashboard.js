@@ -66,7 +66,8 @@ try {
     var idx = 0; 
     
     var rawUnit = global('Range_Unit') || "0.000621371";
-    if (rawUnit.indexOf("%") === 0) rawUnit = "0.000621371";
+    if (/^km$/i.test(rawUnit)) rawUnit = "0.001";
+    if (!(parseFloat(rawUnit) > 0)) rawUnit = "0.000621371";
     var isMiles = parseFloat(rawUnit) < 0.001; 
     var sentry_rate_per_hour = isMiles ? 1.0 : 1.6; 
     var defBufMins = parseInt(global('Arrival_Buffer_Mins') || "5", 10);
@@ -83,7 +84,11 @@ try {
     var cLoc = cLocStr.split(",");
     var withCar = (getDist(uLat, uLng, parseFloat(cLoc[0]), parseFloat(cLoc[1])) < 150);
     var currentStatus = global('Current_Status') || "Idle";
-    var isCurrentlyCharging = (getDist(uLat, uLng, parseFloat(hArr[0]), parseFloat(hArr[1])) < 150) || /(Charging)/i.test(currentStatus);
+    // The car reports its own charging state. Without it, a car at home counts as charging.
+    var carCharging = global('Charging') || "";
+    var isCurrentlyCharging = (carCharging && carCharging.indexOf("%") !== 0)
+        ? /^charging$/i.test(carCharging)
+        : (getDist(parseFloat(cLoc[0]), parseFloat(cLoc[1]), parseFloat(hArr[0]), parseFloat(hArr[1])) < 150) || /(Charging)/i.test(currentStatus);
 
     var showTrips = total_legs > 0;
     var now_sec = Math.floor(Date.now() / 1000);
@@ -273,9 +278,6 @@ try {
     // ==========================================
     // SECTION 2: STATIONARY SENTRY PHYSICS ENGINE
     // ==========================================
-    var total_drive_meters = 0;
-    var total_sentry_secs = 0;
-
     function isSafeHaven(testCoordsStr, timeSecs) {
         if (!testCoordsStr || testCoordsStr === "0,0") return false;
         var c = testCoordsStr.split(",");
@@ -298,52 +300,113 @@ try {
         return false;
     }
 
+    // Distances below are in range units (miles or km). The model goes through every
+    // car leg: a drive and a stay without a charger use range, and a stay at a charger
+    // adds only the range that its length permits, up to the charge limit.
+    var BATT_RESERVE = 10;                                  // range to keep on arrival at a charger
+    var BATT_LAST_STAY_SECS = 21600;                        // sentry time after the last planned leg
+    var BATT_CHARGE_PER_HOUR = isMiles ? 25 : 40;           // 7 kW wall charger
+    function battGlobal(name, fallback) {
+        var v = parseFloat(global(name));
+        return v > 0 ? v : fallback;
+    }
+    var maxRange = battGlobal('Max_Range', 330);
+    var batt_pct = Math.round(battGlobal('Car_Battery', 85));
+    var chargeLimitPct = Math.min(100, battGlobal('Car_Charge_Limit', 100));
+    var chargePerHour = battGlobal('Home_Charge_Rate', BATT_CHARGE_PER_HOUR);
+    function toPct(range) { return Math.round((range / maxRange) * 100); }
+
+    // One stretch is the travel between two chargers.
+    var stretches = [];
+    function newStretch(from, chargeSecs, fast) {
+        var st = { leave: from, chargeSecs: chargeSecs, fast: fast, use: 0, drive: 0, longest: 0, title: "", back: 0, nights: 0 };
+        stretches.push(st);
+        return st;
+    }
     var parked_coords = cLocStr;
     var parked_since_sec = now_sec;
-    var tracking_battery = true;
+    var parked_charger = isSafeHaven(parked_coords, parked_since_sec);
+    var parked_fast = false;
+    var stretch = parked_charger ? null : newStretch(now_sec, 0, false);
 
     for (var j = 0; j < total_legs; j++) {
         var t = master[j];
+        var tMode = t.mode || "WALK";
+        if (tMode !== "DRIVE" && tMode !== "EOD_RETURN") continue;
         var tDep = parseInt(t.departUnix || t.time || 0);
         var tArr = parseInt(t.arriveUnix || (tDep + (t.durationSecs || 1800)));
-        var tMode = t.mode || "WALK";
         var tCoords = t.targetCoords || t.coords || "0,0";
-        var tDesc = t.targetDesc || t.desc || "";
-        var tTitle = t.targetTitle || t.loc || "";
+        var tText = (t.targetTitle || t.loc || "") + " " + (t.targetDesc || t.desc || "");
+        var stay = Math.max(0, tDep - parked_since_sec);
 
-        if (!tracking_battery) break; 
+        if (parked_charger) {
+            stretch = newStretch(tDep, stay, parked_fast);
+        } else {
+            stretch.use += (stay / 3600) * sentry_rate_per_hour;
+            if (new Date(parked_since_sec * 1000).toDateString() !== new Date(tDep * 1000).toDateString()) stretch.nights++;
+        }
+        var legRange = parseFloat(t.dist || (t.distanceMiles ? t.distanceMiles * 1609.34 : 0)) * parseFloat(rawUnit);
+        stretch.use += legRange;
+        stretch.drive += legRange;
 
-        if (tMode === "DRIVE" || tMode === "EOD_RETURN") {
-            if (tDep > parked_since_sec) {
-                if (!isSafeHaven(parked_coords, parked_since_sec)) {
-                    total_sentry_secs += (tDep - parked_since_sec);
-                }
-            }
-            var distM = parseFloat(t.dist || (t.distanceMiles ? t.distanceMiles * 1609.34 : 0));
-            total_drive_meters += distM;
-            parked_coords = tCoords;
-            parked_since_sec = tArr;
-
-            if (isSafeHaven(tCoords, tArr) || /(#charge|charging)/i.test(tTitle + " " + tDesc)) {
-                tracking_battery = false; 
-                break;
-            }
+        parked_coords = tCoords;
+        parked_since_sec = tArr;
+        parked_fast = /supercharg/i.test(tText);
+        parked_charger = parked_fast || isSafeHaven(tCoords, tArr) || /(#charge|charging)/i.test(tText);
+        if (parked_charger) stretch.back = tArr;
+        if (!stretch.title || (!parked_charger && legRange > stretch.longest)) {
+            stretch.longest = legRange;
+            stretch.title = t.targetTitle || t.loc || "Trip";
         }
     }
+    if (stretch && !stretch.back && total_legs > 0) stretch.use += (BATT_LAST_STAY_SECS / 3600) * sentry_rate_per_hour;
 
-    if (tracking_battery && total_legs > 0) {
-        if (!isSafeHaven(parked_coords, parked_since_sec)) total_sentry_secs += 21600; 
+    // Backwards: the charge needed now, so that each later stretch can be driven.
+    var needed_range = BATT_RESERVE;
+    for (var n = stretches.length - 1; n >= 0; n--) {
+        var sb = stretches[n];
+        // Range that a charger must supply. A stretch keeps the reserve once.
+        needed_range = Math.max(needed_range, BATT_RESERVE) + sb.use;
+        if (sb.fast) needed_range = BATT_RESERVE;
+        else needed_range = Math.max(BATT_RESERVE, needed_range - (sb.chargeSecs / 3600) * chargePerHour);
+    }
+    var needed_pct = toPct(needed_range);
+
+    // Forwards: the charge expected at the start of each stretch.
+    var limitRange = maxRange * chargeLimitPct / 100;
+    var range = maxRange * batt_pct / 100;
+    var tripWarning = null;
+    for (var f = 0; f < stretches.length; f++) {
+        var sf = stretches[f];
+        if (sf.fast) range = Math.max(range, limitRange);
+        else if (sf.chargeSecs > 0) range = Math.max(range, Math.min(limitRange, range + (sf.chargeSecs / 3600) * chargePerHour));
+        sf.expected = range;
+        sf.need = sf.use + BATT_RESERVE;
+        sf.isShort = toPct(range) < toPct(sf.need);
+        range = Math.max(0, range - sf.use);
+        if (sf.isShort && (!tripWarning || !tripWarning.isShort)) tripWarning = sf;
+        else if (sf.nights > 0 && !tripWarning) tripWarning = sf;
     }
 
-    var sentry_drain_dist = (total_sentry_secs / 3600) * sentry_rate_per_hour;
-    var rawMax = global('Max_Range') || "330";
-    if (rawMax.indexOf("%") === 0) rawMax = "330";
-    var rawBatt = global('Car_Battery') || "85";
-    if (rawBatt.indexOf("%") === 0) rawBatt = "85";
-
-    var needed_distance = (total_drive_meters * parseFloat(rawUnit)) + sentry_drain_dist + 10; 
-    var needed_pct = Math.round((needed_distance / parseFloat(rawMax)) * 100); 
-    var batt_pct = Math.round(parseFloat(rawBatt)); 
+    var tripLines = [];
+    if (tripWarning) {
+        var clock = function (unix) {
+            var d = new Date(unix * 1000);
+            var day = d.toDateString() === new Date(now_sec * 1000).toDateString() ? "" : daysArr[d.getDay()].substring(0, 3) + " ";
+            return day + d.getHours() + ":" + (d.getMinutes() < 10 ? "0" : "") + d.getMinutes();
+        };
+        var needAtStart = toPct(tripWarning.need);
+        tripLines.push((tripWarning.nights > 0 ? "🌙 Away: " : "🛣️ ") + tripWarning.title + ", " + Math.round(tripWarning.drive) + (isMiles ? " mi" : " km") +
+            (tripWarning.back ? ", no charger until " + clock(tripWarning.back) : ", no charger after it"));
+        var advice = "";
+        if (tripWarning.isShort) {
+            if (needAtStart > 100) advice = " - charge on the way";
+            else if (needAtStart > chargeLimitPct) advice = " - raise the " + Math.round(chargeLimitPct) + "% charge limit";
+            else advice = " - charge for longer";
+        }
+        tripLines.push((tripWarning.isShort ? "⚠️ " : "✅ ") + "About " + toPct(tripWarning.expected) + "% at " + clock(tripWarning.leave) +
+            ", needs " + needAtStart + "%" + advice);
+    }
 
     // ==========================================
     // SECTION 3: EVALUATE DYNAMIC BUTTONS & LOCKSCREEN
@@ -462,16 +525,19 @@ try {
         setLocal('ui_b' + (b+1) + '_a', bActions[b] || "");
     }
 
-    var battAlertBool = (parseFloat(batt_pct) < parseFloat(needed_pct) && !isCurrentlyCharging);
+    // The needed charge already includes the time at a charger, so a car that charges can still be short.
+    var battAlertBool = !!tripWarning && tripWarning.isShort;
     var battEmoji = "🔋";
-    if (isCurrentlyCharging) battEmoji = "🔌";
-    else if (battAlertBool) battEmoji = "🪫";
+    if (battAlertBool) battEmoji = "🪫";
+    else if (isCurrentlyCharging) battEmoji = "🔌";
     
-    var battText = battEmoji + " Current: " + batt_pct + "% Needed:" + needed_pct + "%";
-    summary = summary + "\n" + battText;
+    var neededText = needed_pct > 100 ? "100+" : String(needed_pct);
+    var battText = battEmoji + " Current: " + batt_pct + "% Needed now: " + neededText + "%";
+    summary = [summary].concat(tripLines, [battText]).join("\n");
 
     setLocal('ui_batt_current', String(batt_pct));
-    setLocal('ui_batt_needed', String(needed_pct));
+    setLocal('ui_batt_needed', neededText);
+    setLocal('ui_batt_alert', tripLines.join("\n"));
     setLocal('batt_alert', battAlertBool ? "true" : "false");
     setLocal('ui_is_charging', isCurrentlyCharging ? "true" : "false");
     setLocal('ui_batt_emoji', battEmoji);

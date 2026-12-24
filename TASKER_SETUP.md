@@ -24,6 +24,10 @@ Every script loads `TESLA_CONFIG.json` at entry (anchor `Tasker/Tesla/` is the i
 points to the matching `Tasker/Tesla/Scripts/<script>.js`. Do NOT paste code into the
 action — always reference the file so the checked-in code is what runs.
 
+**Quiet logs.** The scripts report each event with `flash()` as one line of JSON, so a planning pass shows many toasts. The wrapper can give a script its own `flash`: write the JSON lines to `Data/TDS_Log.txt`, and show only severity `error` and plain text. Clear the file at the start of each sync.
+
+**Battery estimate.** `Dashboard.js` reads `%Car_Battery`, `%Car_Charge_Limit` (percent), `%Max_Range` and `%Home_Charge_Rate` (range units for each hour; default 25 miles or 40 km, a 7 kW charger). It goes through all car legs. A stay at a charger adds only the range that its length permits. A night away from a charger, or a stretch that the car cannot complete, gets its own lines in `%ui_sub` and `%ui_batt_alert`.
+
 **Variable write-back.** Tasker imports every existing task variable into a script and exports it again when the script ends. A plain `setLocal()` on a variable that already exists can therefore be lost, and a top-level lower-case `var` replaces the task variable with the same name (for example a loop variable). In the planning loop this repeats one leg without end. Run each script through a wrapper that also updates the imported copy, or clear every output variable before the action. Use a direct `eval`: code from `new Function` cannot see `global()` and the other Tasker functions.
 
 ```js
