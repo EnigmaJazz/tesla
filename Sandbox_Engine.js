@@ -897,6 +897,13 @@ try {
         // the day actually had planned travel; an observation-only day must
         // suppress it (REQ-INV0_4-1).
         let plannedEventSeen = false;
+        // The event that the user has reached without a planned leg, and the
+        // live position (for example the car park) near it.
+        let liveArrival = null;
+        const isLivePosition = function (coords) {
+            const a = coords.split(","), b = (global('User_Loc') || "0,0").split(",");
+            return getDist(parseFloat(a[0]), parseFloat(a[1]), parseFloat(b[0]), parseFloat(b[1])) < SNAP_RADIUS_M;
+        };
         let stateHistory = {};
 
         // INV-0.1 / AC-1: every planned queue row must carry an explicit
@@ -1412,6 +1419,12 @@ try {
                 let sDepMatch = evDesc.match(/(?:#dep:|#leave:)(\d+)/i);
                 let evDepBufSecs = (sDepMatch ? parseInt(sDepMatch[1], 10) : defDepMins) * SECONDS_PER_MIN;
                 state.time = Math.max(state.time, evEnd) + evDepBufSecs;
+                // A user who parked near the event has already arrived. A row with
+                // the event coordinates would plan a walk in at the end of the stay,
+                // so the row keeps the live position and makes no travel leg.
+                let observedCoords = evCoords;
+                if (isLivePosition(state.loc)) observedCoords = state.loc;
+                else if (liveArrival && liveArrival.coords === evCoords && queue.length === 0) observedCoords = liveArrival.from;
                 state.loc = evCoords;
                 simAtBase = false;
                 skipIdx = i + 1;
@@ -1419,7 +1432,7 @@ try {
                 // observation row (WALK), not a planning instruction. The
                 // pass must still emit a queue so downstream knows the user
                 // moved, but the tail EOD return is suppressed below.
-                enqueueTypedRow({ rowType: "WALK", title: evTitle, coords: evCoords, mode: "WALK", displayTime: state.time, departTime: evEnd, pitstopState: "false", apiTimeType: "DEPART", apiTimeUnix: state.time, evId: evId, evLoc: evLoc, engineLateMins: 0, currentLegStable: true, dropinStatusFlag: "none", safeDesc: encodeURIComponent(evDesc), adHoc: [], departurePolicy: "JIT", planningDay: chainPlanningDay });
+                enqueueTypedRow({ rowType: "WALK", title: evTitle, coords: observedCoords, mode: "WALK", displayTime: state.time, departTime: evEnd, pitstopState: "false", apiTimeType: "DEPART", apiTimeUnix: state.time, evId: evId, evLoc: evLoc, engineLateMins: 0, currentLegStable: true, dropinStatusFlag: "none", safeDesc: encodeURIComponent(evDesc), adHoc: [], departurePolicy: "JIT", planningDay: chainPlanningDay });
                 // The end marker of a calendar stay (Alpha sets its deadline)
                 // completes a planned day, so the EOD policy permits a return.
                 if (/_OUT$/.test(evId) && forceSeconds(ev.deadline) > 0) plannedEventSeen = true;
@@ -1559,6 +1572,7 @@ try {
             let arrivalSkipRadius = routeToEv.isForced ? ARRIVAL_SKIP_FORCED_RADIUS_M : ARRIVAL_SKIP_RADIUS_M;
 
             if (!ev.isDropin && (distToEventDirect < arrivalSkipRadius || (isMeetingLatched && distToEventDirect < LATCH_RELEASE_RADIUS_M)) && (evStart - state.time) < ARRIVAL_SKIP_WINDOW_SECS && state.time < evDeadline) {
+                if (isLivePosition(state.loc)) liveArrival = { coords: evCoords, from: state.loc };
                 let currentIgnoredPref = getLatenessMode(evId, ignoredLateness);
                 if (currentIgnoredPref === "fixed") state.time = Math.max(state.time, evEnd) + evDepBufSecs;
                 else state.time = Math.max(state.time, evStartTarget) + evArrBufSecs + (evEnd - evStart) + evDepBufSecs;
