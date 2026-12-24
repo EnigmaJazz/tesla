@@ -167,14 +167,24 @@ simulated.
 
 6. **Variable Set**: `%idx = 1`, `%all_cal_title = ""`, `%all_cal_start = ""`,
    `%all_cal_end = ""`, `%virtual_loc = %User_Loc`, `%virtual_time = %now`,
-   `%vcar_loc = %Car_Coords` (or `%User_Loc` when no car). **[device]**
+   `%vcar_loc = %Car_Loc` (or `%User_Loc` when no car),
+   `%tds_pass_id = %now`, `%Current_Status = Updating`,
+   `%Daily_Walk_Meters = 0`. **[device]**
+   `%tds_pass_id` marks the legs of this pass; the Compiler retires all other
+   legs. `Updating` makes the Sandbox read the live location.
 7. **Loop** (While/For):
    1. **JSlet: Sandbox_Engine.js** — consumes `%idx`, `%virtual_loc`,
       `%vcar_loc`, `%virtual_time`, the globals in §1, committed master,
       `TDS_Route_Cache.json` / `Temp_Route_Cache.json` (read-only via
       `getCachedTime`), overrides, base geocodes. Stages:
       `%block_queue` = typed envelope; `%par1` = `REDUCER_BATCH`, `%par2` =
-      batch JSON (observations).
+      batch JSON (observations). It also stages the simulated end state
+      `%tds_sim_next_idx`, `%tds_sim_time`, `%tds_sim_loc`, `%tds_sim_car`,
+      `%tds_sim_at_base`; keep them for the next block. When the envelope has a
+      `stepConflict`, restore their values from before the block, ask the user,
+      apply the choice and run the same block again. `%api_bounty_queue`
+      (`origin~destination~mode`, separated by `|`) lists routes to fetch before
+      the menu can show accurate options.
    2. **JSlet: TDS_State_Command.js** → **JSlet: Trip_State_Reducer.js** —
       deliver the Sandbox's reducer batch.
    3. **Extract envelope controls** — micro-JSlet **[device]**:
@@ -241,7 +251,7 @@ For `%r = 1` to `%tds_row_count` **[device]**: extract row `%r` from
     ```js
     var row = /* row %r from %tds_row_json */;
     setLocal('block_queue', JSON.stringify({
-      schemaVersion: 1, rows: [row], eof: true,
+      schemaVersion: 1, rows: [row], eof: false,
       skipIdxUntil: 0, stepConflict: null, notifications: []
     }));
     ```
@@ -278,7 +288,9 @@ For `%r = 1` to `%tds_row_count` **[device]**: extract row `%r` from
 
 After the row loop, resume the block loop:
 18. **Variable Set**: `%idx = %tds_skip`; if `%tds_eof = false` → repeat Step D;
-    else exit.
+    else run **Compiler.js** once more with the EOF envelope (no rows,
+    `eof: true`), then the publisher, router and reducer. This retires the legs
+    of the previous pass, also when the day has no trips left.
 
 ### Step F — Calendar feedback (user output)
 
