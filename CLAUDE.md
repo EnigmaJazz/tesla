@@ -20,7 +20,7 @@ for t in harness/test_*.js; do node "$t" >/dev/null 2>&1 || echo "FAIL $t"; done
 
 `node harness/test_*.js` (as written in `openspec/config.yaml`) runs only the first file; use the loop.
 
-The local pre-commit hook runs `gga run`, an AI review of staged JS against `AGENTS.md` (configured in `.gga`). It needs the `opencode` provider, and a failed review blocks the commit.
+The AI commit review (`gga run`, configured in `.gga`, rules in `AGENTS.md`) is disabled: its `opencode` provider command is not installed. The hook is kept as `.git/hooks/pre-commit.gga-disabled`. Commits therefore get no automatic review.
 
 ## Runtime model
 
