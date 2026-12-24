@@ -212,9 +212,10 @@ Create before first run:
 | `TDS_Manual_Trips.json` | `{"schemaVersion":1,"trips":{}}` | Manual_Action_Handler |
 | `TDS_Action_Lock.json` | `{}` | Manual_Action_Handler (legacy projection) |
 | `TDS_Reorder_Commands.json` | `[]` | TDS_State_Command enqueues; Generation_Publisher drains/clears |
-| `TDS_Route_Cache.json`, `TDS_Order_Cache.json` (+ `.txt` projections, `Temp_Route_Cache.txt`) | `{}` / `[]` | Route_Cache_Manager |
+| `TDS_Route_Cache.json`, `Temp_Route_Cache.json`, `TDS_Order_Cache.json` | `{"schemaVersion":1,"entries":{}}`. Do not create one while its legacy `.txt` file (`RouteCache.txt`, `Temp_Route_Cache.txt`, `TDS_Order_Cache.txt`) exists: the text is migrated only when the JSON is absent | Route_Cache_Manager |
+| `Pending_Compiler.json` | `[]` | Compiler |
 | `TDS_Route_Request_State.json` | `{}` | Route_Cache_Manager (REQUEST_STATE_*) |
-| `TDS_Base_Geocodes.txt` | empty | Finaliser |
+| `TDS_Base_Geocodes.txt` | `none` | Finaliser |
 | `Geocode_Cache.json` | `{}` | Geocode_Updater |
 
 Never hand-edit these after first run — the single-writer contract applies.
