@@ -49,6 +49,7 @@ const TYPED_QUEUE_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SECONDS_PER_MIN = 60;             // minutes -> seconds
 const MILES_DECIMAL_PLACES = 3;         // short local-estimate distance precision
 const ARRIVAL_EVENT_ID_SUFFIX = "_IN";
+const OVERNIGHT_GAP_SECS = 18000; // 5 h: the planner uses the same limit for an overnight stay
 const DEFAULT_DROPIN_DURATION_SECS = 0; // master event duration unset fallback
 const HOLD_UNTIL_UNSET_SECS = 0;        // TDS_Hold_Until unset fallback
 
@@ -592,13 +593,15 @@ function compileTypedRow(row) {
             hardFloor = Math.max(hardFloor, parseInt(returnLeg.apiUnix, 10) || 0);
         }
 
-        // The same applies to a first leg on a later day, for example a drive from
-        // a stay that ends then. "Leave at once" means at the end of that stay.
+        // The same applies to a first leg on a later day than the leg before it, for
+        // example a drive from a stay that ends then, or a drop-in before work.
+        // "Leave at once" means at the planned time on that day.
         const firstLeg = pendingChain[0];
         const firstLegUnix = parseInt(firstLeg.apiUnix, 10) || 0;
-        if (!lastKept && firstLeg.departurePolicy === "ASAP" && firstLeg.apiType === "DEPART"
-            && firstLegUnix > nowSec && new Date(firstLegUnix * 1000).toDateString() !== new Date(nowSec * 1000).toDateString()) {
-            hardFloor = Math.max(hardFloor, firstLegUnix);
+        const earliestLeave = Math.max(nowSec, hardFloor);
+        if (firstLeg.departurePolicy === "ASAP" && firstLeg.apiType === "DEPART"
+            && firstLegUnix - earliestLeave > (lastKept ? OVERNIGHT_GAP_SECS : 0) && new Date(firstLegUnix * 1000).toDateString() !== new Date(earliestLeave * 1000).toDateString()) {
+            hardFloor = firstLegUnix;
         }
 
         hardFloor = Math.max(nowSec, hardFloor);

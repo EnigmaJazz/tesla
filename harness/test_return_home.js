@@ -13,6 +13,7 @@ const HOME = '51.9,-2.1', AWAY = '52.1,-2.3', OFFICE = '51.94,-2.02';
 const NOW = at(25, 14);
 const workId = 'w1_' + at(29, 9).toString(36) + '_IN';
 const WORK = { id: workId, title: 'Start: Work', desc: '', start: at(29, 9), end: at(29, 9) + 60, deadline: at(29, 17), loc: 'office', coords: OFFICE };
+const DROP = { id: 'd1_' + at(29, 8).toString(36), title: 'Drop #dropin', desc: '', start: at(29, 8), end: at(29, 8) + 900, duration: 900, isDropin: true, loc: 'shop', coords: '51.915,-2.08' };
 const STOP = [at(25, 13), at(25, 17), AWAY, 'false', 'Stop', 'Temp'].join('~');
 
 function rows(events, o) {
@@ -73,6 +74,17 @@ const tests = {
     const r = rows([WORK], { loc: '51.9022,-2.1', car: HOME }).slice(0, 2); // the return from work follows
     assert.deepEqual(r.map((x) => x.rowType), ['RECOVERY', 'EVENT']);
     r.forEach((x) => { assert.equal(x.departurePolicy, 'JIT'); assert(x.apiTimeUnix > at(29, 8), x.rowType); });
+  },
+  'away from home, a drop-in before work on a later day does not leave today': () => {
+    // DROP is just before work, as on the way there.
+    const r = rows([DROP, WORK], {});
+    assertHome(r);
+    assert.equal(r[0].apiTimeUnix < at(26, 0), true, 'goes home today');
+  },
+  'near home, a drop-in before work leaves on the day of work': () => {
+    const r = rows([DROP, WORK], { loc: '51.9022,-2.1', car: '51.9022,-2.1' });
+    assert.equal(r[0].evId, DROP.id);
+    assert(r[0].apiTimeUnix > at(29, 7) && r[0].apiTimeUnix < at(29, 9), new Date(r[0].apiTimeUnix * 1000).toISOString());
   },
   'a walk with the car at home makes no return': () => assert.deepEqual(rows([], { loc: '51.906,-2.1', car: HOME }), []),
   'a day without events at home makes no travel': () => assert.deepEqual(rows([], { loc: HOME, car: HOME }), [])

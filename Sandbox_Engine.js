@@ -1507,6 +1507,9 @@ try {
             let closeUnix = CLOSE_UNSET_SENTINEL;
             let isAttachedDropin = false;
             let isNormalStrict = false;
+            // A drop-in belongs to its own day. From an earlier day it is planned
+            // like a trip from the base: just before the next event on its day.
+            const isLaterDayDropin = ev.isDropin && evStart > state.time && localPlanningDay(state.time) !== evPlanningDay;
 
             if (ev.isDropin) {
                 let oMatch = evDesc.match(/#open:(\d{1,2}):?(\d{2})/i);
@@ -1544,7 +1547,7 @@ try {
                 }
                 
                 if (isAttachedDropin) {
-                    if (isPrevBase && nextStrict) {
+                    if ((isPrevBase || isLaterDayDropin) && nextStrict) {
                         let nC = nextStrict.coords.split(",");
                         let eLocP = evCoords.split(",");
                         let baseDriveSecs = Math.round(getDist(parseFloat(eLocP[0]), parseFloat(eLocP[1]), parseFloat(nC[0]), parseFloat(nC[1])) / getSpeed("DRIVE"));
@@ -1619,7 +1622,7 @@ try {
             } else if (routeToEv.mode === "WALK") { legWalkDist += routeToEv.dist; }
 
             let preGap = 0;
-            if (ev.isDropin && isAttachedDropin) {
+            if (ev.isDropin && isAttachedDropin && !isLaterDayDropin) {
                 preGap = (openUnix > state.time) ? (openUnix - state.time) : 0;
             } else {
                 preGap = evStartTarget - state.time;
@@ -1774,7 +1777,7 @@ try {
                 // so it is NOT re-added to the departure gap (AGENTS.md:
                 // stopPadSecs may not be added to both leg duration and the
                 // forward-propagation gap).
-                if (isPrevBase && evStartTarget > testTargetTime) {
+                if ((isPrevBase || isLaterDayDropin) && evStartTarget > testTargetTime) {
                     let actualArrival = Math.max(testTargetTime, Math.max(openUnix, evStartTarget));
                     trueDepartureTime = actualArrival + (ev.duration || 0) + evDepBufSecs;
                 } else {

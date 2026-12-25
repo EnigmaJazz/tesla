@@ -18,13 +18,14 @@ const OUT = { id: office + '_OUT', title: 'End: Office', desc: '', start: at(16,
 const LUNCH = { id: lunch, title: 'Lunch', desc: '', start: at(12), end: at(13), loc: 'bank', coords: BANK };
 const LATE = { id: id('late', at(19)), title: 'Late', desc: '', start: at(19), end: at(20), loc: 'bank', coords: BANK };
 
-function run(name, events, itinerary, locals, globals, now) {
+function run(name, events, itinerary, locals, globals, now, extraFiles) {
   const files = {
     [DATA + 'TDS_Run_Manifest.json']: JSON.stringify({ schemaVersion: 2, state: 'committed', activeGeneration: GEN, eventsPath: DATA + 'e.json', masterPath: DATA + 'm.json', itineraryPath: DATA + 'i.json' }),
     [DATA + 'e.json']: JSON.stringify(events), [DATA + 'm.json']: JSON.stringify(events), [DATA + 'i.json']: JSON.stringify(itinerary),
     [DATA + 'TDS_Trip_State.json']: JSON.stringify({ schemaVersion: 1, revision: 0, trips: {}, stops: {}, manualSessions: {} }),
     [DATA + 'TDS_Base_Geocodes.txt']: [at(9), at(17), OFFICE, 'false', 'Office', 'office', office].join('~')
   };
+  Object.assign(files, extraFiles);
   const { sandbox, store } = createSandbox({ files, nowMs: now * 1000, serialMode: true, locals,
     globals: Object.assign({ TDS_Active_Generation: GEN, Home_Coords: HOME, Departure_Buffer_Mins: '5', Arrival_Buffer_Mins: '5', Max_Walk_Meters: '0' }, globals) });
   const p = path.resolve(__dirname, '..', name);
@@ -58,6 +59,22 @@ const tests = {
     const s = run('Compiler.js', [OUT, LATE], [], { tds_pass_id: 'p1', virtual_time: String(at(17, 5)), virtual_loc: OFFICE, api_duration_secs: '600', api_distance_miles: '3',
       block_queue: JSON.stringify({ schemaVersion: 1, rows: [{ rowType: 'EVENT', title: 'Late', coords: BANK, mode: 'DRIVE', displayTime: LATE.start, departTime: LATE.end + 300, pitstopState: 'false', apiTimeType: 'DEPART', apiTimeUnix: at(17, 5), evId: LATE.id, evLoc: 'bank', engineLateMins: 0, currentLegStable: true, dropinStatusFlag: 'none', safeDesc: '', adHoc: [], routeDurationSecs: 600, routeDistanceMiles: 3, departurePolicy: 'ASAP', planningDay: '2026-12-28', originSource: 'LIVE_LOCATION' }], eof: false, skipIdxUntil: 0, stepConflict: null, notifications: [] }) }, {}, at(9) - 3 * day);
     assert.equal(JSON.parse(s.locals.par1).itinerary[0].departUnix, at(17, 5));
+  },
+  'a drop-in after a trip on an earlier day waits for its own day': () => {
+    const day = 86400;
+    const home = { targetEventId: 'EOD_x', targetTitle: 'Home', targetCoords: HOME, mode: 'DRIVE', passId: 'p1', departUnix: at(10) - 3 * day, arriveUnix: at(10, 15) - 3 * day, durationSecs: 900, pitstopState: 'end_of_day' };
+    const row = (ev, unix, flag) => ({ rowType: 'EVENT', title: ev.title, coords: ev.coords, mode: 'DRIVE', displayTime: ev.start, departTime: ev.end + 300, pitstopState: 'false', apiTimeType: 'DEPART', apiTimeUnix: unix, evId: ev.id, evLoc: ev.loc, engineLateMins: 0, currentLegStable: true, dropinStatusFlag: flag, safeDesc: '', adHoc: [], routeDurationSecs: 600, routeDistanceMiles: 3, departurePolicy: 'ASAP', planningDay: '2026-12-28', originSource: 'LIVE_BASE' });
+    const DROP = Object.assign({}, LUNCH, { isDropin: true, duration: 900 });
+    const locals = (r) => ({ tds_pass_id: 'p1', virtual_time: String(at(12)), virtual_loc: HOME, api_duration_secs: '600', api_distance_miles: '3', block_queue: JSON.stringify({ schemaVersion: 1, rows: r, eof: false, skipIdxUntil: 0, stepConflict: null, notifications: [] }) });
+    // The drop-in is held until the next leg, so compile the two legs in one context.
+    const now = at(9) - 3 * day;
+    const first = run('Compiler.js', [DROP, LATE], [home], locals([row(DROP, at(12), 'attached_dropin')]), {}, now);
+    const pending = first.files[DATA + 'Pending_Compiler.json'];
+    assert(JSON.parse(pending).length === 1);
+    const second = run('Compiler.js', [DROP, LATE], [home], locals([row(LATE, at(12, 30), 'none')]), {}, now, { [DATA + 'Pending_Compiler.json']: pending });
+    const legs = JSON.parse(second.locals.par1).itinerary.filter((l) => l.targetEventId !== 'EOD_x');
+    assert.equal(legs.length, 2);
+    legs.forEach((l) => assert(l.departUnix >= at(12), new Date(l.departUnix * 1000).toISOString()));
   },
   'the end of the stay plans the return home': () => {
     const s = run('Sandbox_Engine.js', [OUT], [], { idx: '1', virtual_loc: OFFICE, vcar_loc: OFFICE, virtual_time: String(at(10)), tds_pass_id: 'p1' },
