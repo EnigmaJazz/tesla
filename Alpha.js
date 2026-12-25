@@ -228,9 +228,10 @@ try {
         }
 
         // This check comes before the stay check: a work day of AUTO_BASE_MIN_HOURS
-        // or more is a stay. #essential keeps a shift on a day off.
+        // or more is a stay. #onduty keeps a shift on a day off. #essential does not:
+        // it only stops the planner from dropping an event when time is short.
         let skipWork = "";
-        if (!isPriority) {
+        if (!/#onduty\b/i.test(fullText)) {
             const inWorkCalendar = /Work/i.test(cal);
             if (inWorkCalendar && leavePeriods.some(function (p) { return startMs >= p.start && startMs < p.end; })) skipWork = "leave";
             else if (isBankHoliday(startSecInt)) {

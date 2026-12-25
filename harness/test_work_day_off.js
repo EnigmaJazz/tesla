@@ -46,7 +46,11 @@ const tests = {
     assert.equal(kept[0].details.calendar, 'Rota');
   },
   'a personal event stays on a bank holiday': () => assert.equal(planned(2026, 12, 28, [shift({ title: 'Workout', cal: 'Personal', end: 10 })]), true),
-  '#essential keeps a shift on a bank holiday': () => assert.equal(planned(2026, 12, 28, [shift({ desc: '#essential' })]), true),
+  '#onduty keeps a shift on a bank holiday': () => assert.equal(planned(2026, 12, 28, [shift({ desc: '#onduty' })]), true),
+  '#essential does not keep a shift on a day off': () => {
+    assert.equal(planned(2026, 12, 28, [shift({ desc: '#essential' })]), false);
+    assert.equal(planned(2026, 12, 29, [shift({ desc: '#essential' }), { title: 'Annual leave', allDay: true }]), false);
+  },
   '#work in the description marks work': () => assert.equal(planned(2026, 12, 28, [shift({ cal: 'Personal', desc: '#work' })]), false),
   'a rota series is work on a bank holiday, whatever its name is': () => {
     const rota = shift({ cal: 'Personal', id: 'r1' });
