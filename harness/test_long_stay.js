@@ -53,6 +53,12 @@ const tests = {
     const home = compile(OUT, { rowType: 'EOD_RETURN', title: 'Home', coords: HOME, evId: 'EOD_FINAL_' + OUT.id, pitstopState: 'end_of_day', apiTimeUnix: at(17, 5), departTime: at(18, 5) }, null, true);
     assert.equal(home.departUnix, at(17, 5));
   },
+  'a first leg on a later day leaves when the stay ends, not today': () => {
+    const day = 86400;
+    const s = run('Compiler.js', [OUT, LATE], [], { tds_pass_id: 'p1', virtual_time: String(at(17, 5)), virtual_loc: OFFICE, api_duration_secs: '600', api_distance_miles: '3',
+      block_queue: JSON.stringify({ schemaVersion: 1, rows: [{ rowType: 'EVENT', title: 'Late', coords: BANK, mode: 'DRIVE', displayTime: LATE.start, departTime: LATE.end + 300, pitstopState: 'false', apiTimeType: 'DEPART', apiTimeUnix: at(17, 5), evId: LATE.id, evLoc: 'bank', engineLateMins: 0, currentLegStable: true, dropinStatusFlag: 'none', safeDesc: '', adHoc: [], routeDurationSecs: 600, routeDistanceMiles: 3, departurePolicy: 'ASAP', planningDay: '2026-12-28', originSource: 'LIVE_LOCATION' }], eof: false, skipIdxUntil: 0, stepConflict: null, notifications: [] }) }, {}, at(9) - 3 * day);
+    assert.equal(JSON.parse(s.locals.par1).itinerary[0].departUnix, at(17, 5));
+  },
   'the end of the stay plans the return home': () => {
     const s = run('Sandbox_Engine.js', [OUT], [], { idx: '1', virtual_loc: OFFICE, vcar_loc: OFFICE, virtual_time: String(at(10)), tds_pass_id: 'p1' },
       { User_Loc: OFFICE, Car_Loc: OFFICE, User_At_Base: 'true', Current_Status: 'At Office' }, at(10));

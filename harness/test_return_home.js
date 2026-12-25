@@ -63,6 +63,17 @@ const tests = {
     assert.equal(r[0].rowType, 'EVENT');
     assert.equal(r[0].coords, AWAY);
   },
+  'parked near home, work on a later day does not leave today': () => {
+    const r = rows([WORK], { loc: '51.9022,-2.1', car: '51.9022,-2.1' });
+    assert.equal(r[0].rowType, 'EVENT');
+    assert.equal(r[0].departurePolicy, 'JIT');
+    assert(r[0].apiTimeUnix > at(29, 8), 'departs on the day of work');
+  },
+  'near home with the car at home, the walk to the car also waits': () => {
+    const r = rows([WORK], { loc: '51.9022,-2.1', car: HOME }).slice(0, 2); // the return from work follows
+    assert.deepEqual(r.map((x) => x.rowType), ['RECOVERY', 'EVENT']);
+    r.forEach((x) => { assert.equal(x.departurePolicy, 'JIT'); assert(x.apiTimeUnix > at(29, 8), x.rowType); });
+  },
   'a walk with the car at home makes no return': () => assert.deepEqual(rows([], { loc: '51.906,-2.1', car: HOME }), []),
   'a day without events at home makes no travel': () => assert.deepEqual(rows([], { loc: HOME, car: HOME }), [])
 };

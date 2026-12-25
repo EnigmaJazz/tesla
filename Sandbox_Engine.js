@@ -1989,17 +1989,21 @@ try {
 
             if (routeToEv.mode !== blockMode && queue.length > 0 && pitstopState !== "handled" && routeToEv.dist > BLOCK_BREAK_RADIUS_M) break;
 
+            // Never leave today for an event on a later day: the walk to the car
+            // and the drive both wait until that event needs them.
+            const leavesLaterDay = isOvernightGap(state.time);
             if (routeToEv.mode === "DRIVE" && carDist > CAR_RECOVERY_RADIUS_M) {
+                if (leavesLaterDay) state.time = Math.max(state.time, evStartTarget - estTravelSecs);
                 let recMode5 = getRecoveryMode(state.loc, state.carLoc, carDist);
                 let rTime = getCachedTime(state.loc, state.carLoc, recMode5, state.time) || Math.round(carDist / getSpeed(recMode5));
-                enqueueTypedRow({ rowType: "RECOVERY", title: "Car", coords: state.carLoc, mode: recMode5, displayTime: state.time, departTime: (state.time + rTime), pitstopState: "false", apiTimeType: "DEPART", apiTimeUnix: state.time, evId: "REC_EV_" + evId, evLoc: state.carLoc, engineLateMins: 0, currentLegStable: false, dropinStatusFlag: "none", safeDesc: "Vehicle Retrieval", adHoc: [], departurePolicy: "ASAP" });
+                enqueueTypedRow({ rowType: "RECOVERY", title: "Car", coords: state.carLoc, mode: recMode5, displayTime: state.time, departTime: (state.time + rTime), pitstopState: "false", apiTimeType: "DEPART", apiTimeUnix: state.time, evId: "REC_EV_" + evId, evLoc: state.carLoc, engineLateMins: 0, currentLegStable: false, dropinStatusFlag: "none", safeDesc: "Vehicle Retrieval", adHoc: [], departurePolicy: leavesLaterDay ? "JIT" : "ASAP" });
                 state.time += rTime; state.loc = state.carLoc; 
             }
 
             let apiTimeType = "DEPART"; 
             let apiTimeUnix = state.time;
             
-            if (isPrevBase) {
+            if (isPrevBase || leavesLaterDay) {
                 if (isDepart) {
                     apiTimeUnix = Math.max(state.time, evStart);
                 } else if (ev.isDropin && isAttachedDropin) {
@@ -2032,6 +2036,7 @@ try {
             const legPolicy = (() => {
                 if (pitstopState === "end_of_day") return "ASAP";
                 if (apiTimeType === "ACTIVE_TRAVEL" || activeInProgress || trueDepartureTime <= nowSec) return "ASAP";
+                if (leavesLaterDay) return "JIT";
                 if (!isPrevBase) return "ASAP";
                 if (dropinStatusFlag === "attached_dropin") return "ASAP";
                 if (currentLegStable === "false" || pitstopState === "forced") return "ASAP";

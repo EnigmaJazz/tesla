@@ -592,6 +592,15 @@ function compileTypedRow(row) {
             hardFloor = Math.max(hardFloor, parseInt(returnLeg.apiUnix, 10) || 0);
         }
 
+        // The same applies to a first leg on a later day, for example a drive from
+        // a stay that ends then. "Leave at once" means at the end of that stay.
+        const firstLeg = pendingChain[0];
+        const firstLegUnix = parseInt(firstLeg.apiUnix, 10) || 0;
+        if (!lastKept && firstLeg.departurePolicy === "ASAP" && firstLeg.apiType === "DEPART"
+            && firstLegUnix > nowSec && new Date(firstLegUnix * 1000).toDateString() !== new Date(nowSec * 1000).toDateString()) {
+            hardFloor = Math.max(hardFloor, firstLegUnix);
+        }
+
         hardFloor = Math.max(nowSec, hardFloor);
 
         let activeHold = parseInt(global('TDS_Hold_Until'), 10) || HOLD_UNTIL_UNSET_SECS;
