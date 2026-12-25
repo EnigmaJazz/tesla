@@ -18,15 +18,15 @@ const STOP = [at(25, 13), at(25, 17), AWAY, 'false', 'Stop', 'Temp'].join('~');
 function rows(events, o) {
   const files = {
     [DATA + 'TDS_Run_Manifest.json']: JSON.stringify({ schemaVersion: 2, state: 'committed', activeGeneration: GEN, eventsPath: DATA + 'e.json', masterPath: DATA + 'm.json', itineraryPath: DATA + 'i.json' }),
-    [DATA + 'e.json']: JSON.stringify(events), [DATA + 'm.json']: JSON.stringify(events), [DATA + 'i.json']: '[]',
+    [DATA + 'e.json']: JSON.stringify(events), [DATA + 'm.json']: JSON.stringify(events), [DATA + 'i.json']: JSON.stringify(o.itinerary || []),
     [DATA + 'TDS_Trip_State.json']: JSON.stringify({ schemaVersion: 1, revision: 0, trips: {}, stops: {}, manualSessions: {} }),
     [DATA + 'TDS_Base_Geocodes.txt']: o.bases || '',
     [DATA + 'TDS_Overrides.json']: JSON.stringify(o.overrides || {})
   };
-  const loc = o.loc || AWAY, car = o.car || AWAY;
-  const { sandbox, store } = createSandbox({ files, nowMs: NOW * 1000, serialMode: true,
-    locals: { idx: '1', virtual_loc: loc, vcar_loc: car, virtual_time: String(NOW), tds_pass_id: 'p1' },
-    globals: { TDS_Active_Generation: GEN, Home_Coords: HOME, User_Loc: loc, Car_Loc: car, User_At_Base: 'false', Current_Status: 'Idle', Departure_Buffer_Mins: '5', Arrival_Buffer_Mins: '5', Max_Walk_Meters: '8046' } });
+  const loc = o.loc || AWAY, car = o.car || AWAY, now = o.now || NOW;
+  const { sandbox, store } = createSandbox({ files, nowMs: now * 1000, serialMode: true,
+    locals: { idx: '1', virtual_loc: loc, vcar_loc: car, virtual_time: String(now), tds_pass_id: 'p1' },
+    globals: { TDS_Active_Generation: GEN, Home_Coords: HOME, User_Loc: loc, Car_Loc: car, User_At_Base: o.atBase || 'false', Current_Status: 'Idle', Departure_Buffer_Mins: '5', Arrival_Buffer_Mins: '5', Max_Walk_Meters: '8046' } });
   const p = path.resolve(__dirname, '..', 'Sandbox_Engine.js');
   sandbox.__currentScriptPath = p;
   runScript(p, sandbox, store);
@@ -34,6 +34,13 @@ function rows(events, o) {
   assert(!store.flashLog.some((l) => /SANDBOX_CRASH/.test(l)), store.flashLog.join('\n'));
   return JSON.parse(store.locals.block_queue).rows;
 }
+// An overnight pick-up: starts at 19:00 on the 24th, ends at 09:00 on the 25th.
+const pickId = 'p1_' + at(24, 19).toString(36);
+const PICK_BASE = [at(24, 19), at(25, 9), AWAY, 'false', 'Pick up', 'far', pickId].join('~');
+const pickMark = (suffix, start) => ({ id: pickId + suffix, title: 'Pick up', desc: '', start: start, end: start + 60, deadline: at(25, 9), loc: 'far', coords: AWAY });
+const PICK_IN = pickMark('_IN', at(24, 19)), PICK_OUT = pickMark('_OUT', at(25, 9) - 60);
+const OLD_PLAN = [{ targetEventId: workId, targetTitle: 'Work', targetCoords: OFFICE, mode: 'DRIVE', departUnix: at(29, 8), arriveUnix: at(29, 9), durationSecs: 900 }];
+
 function assertHome(r, leaveUnix) {
   assert.equal(r.length, 1);
   assert.equal(r[0].rowType, 'EOD_RETURN');
@@ -47,6 +54,15 @@ const tests = {
   'a skipped pitstop does not cancel the overnight return': () => assertHome(rows([WORK], { overrides: { Skipped_Pitstops: workId } })),
   'a day without events returns the car home': () => assertHome(rows([], {})),
   'a logged stop without later events returns home when it ends': () => assertHome(rows([], { bases: STOP }), at(25, 17)),
+  'a sync in the last minutes of an overnight stay starts at the stay, not at home': () => {
+    const r = rows([WORK], { now: at(25, 9) - 60, atBase: 'true', bases: PICK_BASE, itinerary: OLD_PLAN });
+    assertHome(r);
+  },
+  'a late departure from home still plans the drive to the stay': () => {
+    const r = rows([Object.assign({}, PICK_IN, { desc: '#late' }), PICK_OUT, WORK], { now: at(24, 19) + 600, atBase: 'true', loc: HOME, car: HOME, bases: PICK_BASE, itinerary: OLD_PLAN });
+    assert.equal(r[0].rowType, 'EVENT');
+    assert.equal(r[0].coords, AWAY);
+  },
   'a walk with the car at home makes no return': () => assert.deepEqual(rows([], { loc: '51.906,-2.1', car: HOME }), []),
   'a day without events at home makes no travel': () => assert.deepEqual(rows([], { loc: HOME, car: HOME }), [])
 };

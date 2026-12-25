@@ -1170,7 +1170,13 @@ try {
         // state.loc forward after the first emission. The live base is a stable
         // origin, so the first leg is eligible for JIT planning.
         if (!isContinuation && oldItin.length > 0 && liveAtBase && !activeInProgress) {
-            state.loc = getBase(state.time).coords;
+            // The user is at the base that applies now. The simulated start is some
+            // minutes later, when a stay can be over and the base is a different
+            // place. At a base that is not the scheduled one, trust the location.
+            const scheduledBase = getBase(nowSec).coords;
+            const liveLoc = (global('User_Loc') || UNUSABLE_COORDS).trim();
+            const hasLiveLoc = /^-?[\d.]+,-?[\d.]+$/.test(liveLoc) && liveLoc !== UNUSABLE_COORDS;
+            state.loc = (hasLiveLoc && distBetween(liveLoc, scheduledBase) > LATCH_RELEASE_RADIUS_M) ? liveLoc : scheduledBase;
             state.isStableOrigin = true;
         }
 
