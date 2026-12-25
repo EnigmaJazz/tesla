@@ -267,8 +267,8 @@ const sandboxCommonFiles = {
 };
 
 section('sandbox-synthetic-return-suppression', function () {
-  // Only an _OUT observation exists (movement, no planned travel) and the
-  // user is away from base: the engine must NOT synthesize a return leg and
+  // Only an _OUT observation exists (movement, no planned travel), the car is
+  // at base and the user is away from base: the engine must NOT synthesize a return leg and
   // MUST log EVT-SYNTHETIC_RETURN_SUPPRESSED.
   const outEvent = JSON.stringify([{
     id: 'walk_out_kx8f03',
@@ -295,7 +295,7 @@ section('sandbox-synthetic-return-suppression', function () {
     Car_Connected: 'false',
     TDS_Active_Generation: GEN_ID
   };
-  const locals = { idx: '1', virtual_loc: awayCoords, vcar_loc: awayCoords, virtual_time: String(nowSec) };
+  const locals = { idx: '1', virtual_loc: awayCoords, vcar_loc: homeCoords, virtual_time: String(nowSec) };
   const { sandbox, store } = make(files, globals, locals);
   runScript(SANDBOX, sandbox, store);
   if (store.runError) throw new Error(store.runError.message);

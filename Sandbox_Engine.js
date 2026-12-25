@@ -437,13 +437,26 @@ function getBase(targetTimeSecs) {
             if (targetTimeSecs >= bStart && targetTimeSecs <= bEnd) {
                 if (bDur < shortestDuration) {
                     shortestDuration = bDur;
-                    bestBase = { coords: parts[BASE_FIELD_COORDS], name: parts[BASE_FIELD_NAME] || "Base" };
+                    bestBase = { coords: parts[BASE_FIELD_COORDS], name: parts[BASE_FIELD_NAME] || "Base", end: bEnd };
                 }
             }
         }
         if (bestBase) return bestBase;
     }
     return { coords: baseCoords, name: baseName };
+}
+
+function distBetween(a, b) {
+    const p = a.split(","), q = b.split(",");
+    return getDist(parseFloat(p[0]), parseFloat(p[1]), parseFloat(q[0]), parseFloat(q[1]));
+}
+
+// The base that applies when a temporary base at loc ends, or null when loc is
+// not at that base or the next base is the same place.
+function baseAfterTemporary(base, loc) {
+    if (!(base.end > 0) || distBetween(loc, base.coords) > BASE_DISTANCE_M) return null;
+    const next = getBase(base.end + 1);
+    return (next.coords !== UNUSABLE_COORDS && distBetween(loc, next.coords) > BASE_DISTANCE_M) ? next : null;
 }
 
 function getDayPrefix(targetUnixSecs, currentUnixSecs) {
@@ -623,7 +636,9 @@ try {
     }
     GLOBAL_MASTER_ARR = master;
 
-    if (idx > master.length) { 
+    // A readable plan with no events still runs once: the car can be away from base.
+    const isEmptyPlan = masterReadable && master.length === 0 && idx === DEFAULT_BLOCK_INDEX;
+    if (idx > master.length && !isEmptyPlan) { 
         // REQ-5QUEUE-1: EOF is an empty-row envelope, never a bare token.
         // P1-2: an UNKNOWN master withholds rows and marks the degradation; a
         // genuinely empty day keeps stepConflict null.
@@ -1606,9 +1621,26 @@ try {
 
             let activeBase = getBase(state.time);
             let pitstopState = "false"; 
+
+            // A temporary base (a logged stop, or a stay with no end marker) can
+            // end before the day of the next event. The user then goes to the next
+            // base when it ends, and does not wait there for that event.
+            const isOvernightGap = function (fromUnix) {
+                return evStartTarget - fromUnix >= OVERNIGHT_STAY_SECS && localPlanningDay(fromUnix) !== localPlanningDay(evStart);
+            };
+            const nextBase = baseAfterTemporary(activeBase, state.loc);
+            if (nextBase && isOvernightGap(activeBase.end)) {
+                state.time = Math.max(state.time, activeBase.end);
+                preGap = evStartTarget - state.time;
+                activeBase = nextBase;
+            }
+            // A skipped pitstop is a choice about a break in the day. It does not
+            // cancel the return at the end of the day.
+            const pitstopSkipped = !isOvernightGap(state.time)
+                && (csvHasOccurrence(getOvr('Skipped_Pitstops'), evId) || hasExactOverride(evId, "pitstop", "skipped"));
             let distToBaseCheck = activeBase.coords !== UNUSABLE_COORDS ? getDist(parseFloat(state.loc.split(",")[0]), parseFloat(state.loc.split(",")[1]), parseFloat(activeBase.coords.split(",")[0]), parseFloat(activeBase.coords.split(",")[1])) : DIST_UNKNOWN_SENTINEL;
             
-            if (preGap > 0 && activeBase.coords !== UNUSABLE_COORDS && distToBaseCheck > BASE_DISTANCE_M && !(csvHasOccurrence(getOvr('Skipped_Pitstops'), evId) || hasExactOverride(evId, "pitstop", "skipped"))) {
+            if (preGap > 0 && activeBase.coords !== UNUSABLE_COORDS && distToBaseCheck > BASE_DISTANCE_M && !pitstopSkipped) {
                 let routeToBase = calcMode(state.loc, activeBase.coords, evStartStr, "", evId); let recTimeBase = 0;
                 
                 let carDistToBasePit = getDist(parseFloat(state.carLoc.split(",")[0]), parseFloat(state.carLoc.split(",")[1]), parseFloat(activeBase.coords.split(",")[0]), parseFloat(activeBase.coords.split(",")[1]));
@@ -2019,8 +2051,17 @@ try {
             skipIdx = i + 1; 
         }
 
+        if (isEmptyPlan) skipIdx = master.length + EOF_SKIP_OFFSET;
+
         if (skipIdx > master.length && stepConflict === "") {
-            if (!plannedEventSeen) {
+            let eodBase = getBase(state.time);
+            // No later event: a temporary base here ends with a return.
+            const afterBase = baseAfterTemporary(eodBase, state.loc);
+            if (afterBase) { state.time = Math.max(state.time, eodBase.end); eodBase = afterBase; }
+            // INV-0.4 vehicle rule: a car away from base must come back, also
+            // after an unplanned trip. A walk with the car at base makes no return.
+            const isCarAway = state.carLoc !== UNUSABLE_COORDS && eodBase.coords !== UNUSABLE_COORDS && distBetween(state.carLoc, eodBase.coords) > BASE_DISTANCE_M;
+            if (!plannedEventSeen && !isCarAway) {
                 // Slice B (REQ-INV0_4-1): unplanned empty-day movement must
                 // not create a return. No planned travel was enqueued this
                 // pass, so a tail EOD return would be synthetic.
@@ -2034,7 +2075,6 @@ try {
                     details: { reason: "observation-only day; no planned travel", queueRows: queue.length }
                 }));
             } else {
-            let eodBase = getBase(state.time);
             let distToEndBase = getDist(parseFloat(state.loc.split(",")[0]), parseFloat(state.loc.split(",")[1]), parseFloat(eodBase.coords.split(",")[0]), parseFloat(eodBase.coords.split(",")[1]));
             
             if (distToEndBase > CAR_RECOVERY_RADIUS_M) {
