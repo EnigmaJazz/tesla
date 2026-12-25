@@ -236,6 +236,9 @@ try {
             else if (isBankHoliday(startSecInt)) {
                 const isRota = rotaSeries["s:" + rawId.trim()] === true && isRotaDay(startMs, endMs);
                 if (inWorkCalendar || isRota || /\bwork\b/i.test(title + " " + loc) || /#work\b/i.test(desc)) skipWork = "bank holiday";
+                // Name the calendar, so that the log shows why the event was not work.
+                else flash(JSON.stringify({ timestamp: Math.floor(Date.now() / 1000), generationId: global('TDS_Active_Generation') || null,
+                    component: "Alpha", severity: "info", code: "BANK_HOLIDAY_EVENT_KEPT", tripId: id, details: { calendar: cal } }));
             }
         }
         if (skipWork) {

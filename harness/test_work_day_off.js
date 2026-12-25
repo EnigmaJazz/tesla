@@ -6,6 +6,7 @@ const { createSandbox } = require('./mock_tasker');
 const { runScript } = require('./runner');
 
 // Plan the events from 12 hours before the given day.
+let lastLog = [];
 const planned = (y, m, d, events) => plannedIds(y, m, d, events).length > 0;
 function plannedIds(y, m, d, events) {
   const at = (h) => new Date(y, m - 1, d, h).getTime();
@@ -22,6 +23,7 @@ function plannedIds(y, m, d, events) {
   sandbox.__currentScriptPath = p;
   runScript(p, sandbox, store);
   assert(!store.runError, JSON.stringify(store.runError));
+  lastLog = store.flashLog.map(String);
   return JSON.parse(store.locals.tds_temp_json).map((e) => e.id);
 }
 const shift = (o) => Object.assign({ title: 'Shift', loc: 'office', cal: 'Work' }, o);
@@ -37,6 +39,12 @@ const tests = {
     [[2026, 12, 29], [2027, 1, 4], [2027, 5, 10], [2027, 8, 23], [2027, 3, 30], [2026, 12, 24]].forEach((d) => assert.equal(planned(...d, [shift()]), true, d.join('-')));
   },
   'an event named Work in another calendar is work': () => assert.equal(planned(2026, 12, 28, [shift({ title: 'Work', cal: 'Personal' })]), false),
+  'the log names the calendar of an event kept on a bank holiday': () => {
+    planned(2026, 12, 28, [shift({ cal: 'Rota' })]);
+    const kept = lastLog.filter((l) => l.includes('BANK_HOLIDAY_EVENT_KEPT')).map((l) => JSON.parse(l));
+    assert.equal(kept.length, 1);
+    assert.equal(kept[0].details.calendar, 'Rota');
+  },
   'a personal event stays on a bank holiday': () => assert.equal(planned(2026, 12, 28, [shift({ title: 'Workout', cal: 'Personal', end: 10 })]), true),
   '#essential keeps a shift on a bank holiday': () => assert.equal(planned(2026, 12, 28, [shift({ desc: '#essential' })]), true),
   '#work in the description marks work': () => assert.equal(planned(2026, 12, 28, [shift({ cal: 'Personal', desc: '#work' })]), false),
