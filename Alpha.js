@@ -53,6 +53,40 @@ function isSameLocalDay(unixSecA, unixSecB) {
         && dA.getDate() === dB.getDate();
 }
 
+// Bank holidays in England and Wales, worked out from the date so that the rule
+// does not depend on a holiday calendar on the phone. One-off holidays are not
+// included: a calendar entry with "bank holiday" in its title covers those.
+const DOW_MONDAY = 1, DOW_TUESDAY = 2;
+const DAYS_PER_WEEK = 7;
+const GOOD_FRIDAY_OFFSET_DAYS = -2, EASTER_MONDAY_OFFSET_DAYS = 1;
+
+// Easter Sunday (Gregorian calendar, anonymous algorithm).
+function easterSunday(year) {
+    const a = year % 19, b = Math.floor(year / 100), c = year % 100;
+    const h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+    const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - (c % 4)) % 7;
+    const m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const n = h + l - 7 * m + 114;
+    return new Date(year, Math.floor(n / 31) - 1, (n % 31) + 1);
+}
+
+function isBankHoliday(unixSec) {
+    const d = new Date(unixSec * 1000);
+    const y = d.getFullYear(), month = d.getMonth() + 1, day = d.getDate(), dow = d.getDay();
+    const isMonday = dow === DOW_MONDAY;
+    // A holiday on a weekend moves to the next free weekday.
+    if (month === 1) return day === 1 || (isMonday && (day === 2 || day === 3));
+    if (month === 12) return day === 25 || day === 26 || ((day === 27 || day === 28) && (isMonday || dow === DOW_TUESDAY));
+    // First and last Monday in May, last Monday in August.
+    if (month === 5) return isMonday && (day <= DAYS_PER_WEEK || day > 31 - DAYS_PER_WEEK);
+    if (month === 8) return isMonday && day > 31 - DAYS_PER_WEEK;
+    const easter = easterSunday(y);
+    return [GOOD_FRIDAY_OFFSET_DAYS, EASTER_MONDAY_OFFSET_DAYS].some(function (offset) {
+        const e = new Date(y, easter.getMonth(), easter.getDate() + offset);
+        return e.getMonth() + 1 === month && e.getDate() === day;
+    });
+}
+
 // INV-0.2: local midnight of the day containing unixSec (device timezone).
 function localDayBoundaryUnix(unixSec) {
     const d = new Date(unixSec * 1000);
@@ -106,7 +140,10 @@ try {
         // [SURGICAL UPGRADE: Holiday vs #leave conflict fix]
         // Strip #leave and #depart before evaluating, and use strict word boundaries
         let holidayTestStr = (lt + " " + ld).replace(/#leave|#depart/gi, "");
-        if (/\b(leave|holiday|vacation|oof|out of office)\b/i.test(holidayTestStr)) {
+        // A public holiday calendar also lists days that are not holidays here
+        // (for example Scotland), so isBankHoliday decides those instead.
+        const isHolidayCalendar = /\bholidays\b/i.test(local('ce_calendar' + l) || "");
+        if (!isHolidayCalendar && /\b(leave|holiday|vacation|oof|out of office)\b/i.test(holidayTestStr)) {
             leavePeriods.push({ start: forceMs(local('ce_start_time' + l)), end: forceMs(local('ce_end_time' + l)) });
         }
         l++;
@@ -175,6 +212,20 @@ try {
             }
         }
 
+        // This check comes before the stay check: a work day of AUTO_BASE_MIN_HOURS
+        // or more is a stay. #essential keeps a shift on a day off.
+        let skipWork = "";
+        if (!isPriority) {
+            const inWorkCalendar = /Work/i.test(cal);
+            if (inWorkCalendar && leavePeriods.some(function (p) { return startMs >= p.start && startMs < p.end; })) skipWork = "leave";
+            else if ((inWorkCalendar || /\bwork\b/i.test(title + " " + loc)) && isBankHoliday(startSecInt)) skipWork = "bank holiday";
+        }
+        if (skipWork) {
+            flash(JSON.stringify({ timestamp: Math.floor(Date.now() / 1000), generationId: global('TDS_Active_Generation') || null,
+                component: "Alpha", severity: "info", code: "WORK_SKIPPED_DAY_OFF", tripId: id, details: { reason: skipWork } }));
+            i++; continue;
+        }
+
         let durationMs = (bEndSec * 1000) - startMs; 
         let isManualBase = /(#base|#stay|hotel|airbnb)/i.test(fullText);
         let isAutoBase = (durationMs >= autoBaseMinMs && isAllDay !== "true"); 
@@ -215,12 +266,6 @@ try {
         }
 
         if (isAllDay === "true" || isBlank) { i++; continue; }
-
-        let skipWork = false;
-        if (/Work/i.test(cal)) {
-            for (let p=0; p<leavePeriods.length; p++) if (startMs >= leavePeriods[p].start && startMs < leavePeriods[p].end) { skipWork = true; break; }
-        }
-        if (skipWork) { i++; continue; }
 
         let cleanKey       = loc.toLowerCase();
         let resolvedCoords = diskLower[cleanKey] || "0,0";
