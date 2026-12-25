@@ -6,13 +6,14 @@ const { createSandbox } = require('./mock_tasker');
 const { runScript } = require('./runner');
 
 // Plan the events from 12 hours before the given day.
-function planned(y, m, d, events) {
+const planned = (y, m, d, events) => plannedIds(y, m, d, events).length > 0;
+function plannedIds(y, m, d, events) {
   const at = (h) => new Date(y, m - 1, d, h).getTime();
   const locals = {};
   events.forEach((e, k) => {
-    const i = k + 1;
-    locals['ce_title' + i] = e.title; locals['ce_event_id' + i] = 'e' + i; locals['ce_description' + i] = e.desc || '';
-    locals['ce_start_time' + i] = String(at(e.allDay ? 0 : 9)); locals['ce_end_time' + i] = String(at(e.allDay ? 24 : (e.end || 17)));
+    const i = k + 1, day = (e.day || 0) * 24;
+    locals['ce_title' + i] = e.title; locals['ce_event_id' + i] = e.id || 'e' + i; locals['ce_description' + i] = e.desc || '';
+    locals['ce_start_time' + i] = String(at(day + (e.allDay ? 0 : 9))); locals['ce_end_time' + i] = String(at(day + (e.allDay ? 24 : (e.end || 17))));
     locals['ce_location' + i] = e.loc || ''; locals['ce_calendar' + i] = e.cal || 'Personal'; locals['ce_all_day' + i] = e.allDay ? 'true' : 'false';
   });
   const nowMs = at(-12);
@@ -21,7 +22,7 @@ function planned(y, m, d, events) {
   sandbox.__currentScriptPath = p;
   runScript(p, sandbox, store);
   assert(!store.runError, JSON.stringify(store.runError));
-  return JSON.parse(store.locals.tds_temp_json).length > 0;
+  return JSON.parse(store.locals.tds_temp_json).map((e) => e.id);
 }
 const shift = (o) => Object.assign({ title: 'Shift', loc: 'office', cal: 'Work' }, o);
 
@@ -38,6 +39,15 @@ const tests = {
   'an event named Work in another calendar is work': () => assert.equal(planned(2026, 12, 28, [shift({ title: 'Work', cal: 'Personal' })]), false),
   'a personal event stays on a bank holiday': () => assert.equal(planned(2026, 12, 28, [shift({ title: 'Workout', cal: 'Personal', end: 10 })]), true),
   '#essential keeps a shift on a bank holiday': () => assert.equal(planned(2026, 12, 28, [shift({ desc: '#essential' })]), true),
+  '#work in the description marks work': () => assert.equal(planned(2026, 12, 28, [shift({ cal: 'Personal', desc: '#work' })]), false),
+  'a rota series is work on a bank holiday, whatever its name is': () => {
+    const rota = shift({ cal: 'Personal', id: 'r1' });
+    assert.deepEqual(plannedIds(2026, 12, 28, [rota, Object.assign({ day: 1 }, rota)]).length, 2, 'only the start and end of the 29th');
+  },
+  'a series of short events is not a rota': () => {
+    const gym = shift({ cal: 'Personal', id: 'g1', end: 10 });
+    assert.equal(plannedIds(2026, 12, 28, [gym, Object.assign({ day: 1 }, gym)]).length, 2);
+  },
   'leave skips a full work day': () => assert.equal(planned(2026, 12, 29, [shift(), { title: 'Annual leave', allDay: true }]), false),
   'a holiday in Scotland keeps work': () => assert.equal(planned(2027, 11, 30, [shift(), { title: "St Andrew's Day (Scotland)", desc: 'Public holiday', cal: 'Holidays in United Kingdom', allDay: true }]), true)
 };

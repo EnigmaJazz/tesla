@@ -56,7 +56,7 @@ function isSameLocalDay(unixSecA, unixSecB) {
 // Bank holidays in England and Wales, worked out from the date so that the rule
 // does not depend on a holiday calendar on the phone. One-off holidays are not
 // included: a calendar entry with "bank holiday" in its title covers those.
-const DOW_MONDAY = 1, DOW_TUESDAY = 2;
+const DOW_MONDAY = 1, DOW_TUESDAY = 2, DOW_FRIDAY = 5;
 const DAYS_PER_WEEK = 7;
 const GOOD_FRIDAY_OFFSET_DAYS = -2, EASTER_MONDAY_OFFSET_DAYS = 1;
 
@@ -149,6 +149,21 @@ try {
         l++;
     }
 
+    // A series that also has a long day on an ordinary weekday is a work rota,
+    // whatever its name is. The key is the exact series id.
+    const isRotaDay = function (startMs, endMs) {
+        const from = Math.floor(startMs / 1000), to = Math.floor(endMs / 1000);
+        return to - from >= AUTO_BASE_MIN_HOURS * 3600 && isSameLocalDay(from, to);
+    };
+    const rotaSeries = {};
+    for (let k = 1; local('ce_title' + k); k++) {
+        const seriesId = (local('ce_event_id' + k) || "").trim();
+        const from = forceMs(local('ce_start_time' + k));
+        const dow = new Date(from).getDay();
+        const isWeekday = dow >= DOW_MONDAY && dow <= DOW_FRIDAY;
+        if (seriesId && isWeekday && !isBankHoliday(Math.floor(from / 1000)) && isRotaDay(from, forceMs(local('ce_end_time' + k)))) rotaSeries["s:" + seriesId] = true;
+    }
+
     let validEvents    = []; let baseStr        = "";
     let missingLocs    = {}; let orphanedTravel = [];
     let whitelistMap   = {}; let i              = 1;
@@ -218,7 +233,10 @@ try {
         if (!isPriority) {
             const inWorkCalendar = /Work/i.test(cal);
             if (inWorkCalendar && leavePeriods.some(function (p) { return startMs >= p.start && startMs < p.end; })) skipWork = "leave";
-            else if ((inWorkCalendar || /\bwork\b/i.test(title + " " + loc)) && isBankHoliday(startSecInt)) skipWork = "bank holiday";
+            else if (isBankHoliday(startSecInt)) {
+                const isRota = rotaSeries["s:" + rawId.trim()] === true && isRotaDay(startMs, endMs);
+                if (inWorkCalendar || isRota || /\bwork\b/i.test(title + " " + loc) || /#work\b/i.test(desc)) skipWork = "bank holiday";
+            }
         }
         if (skipWork) {
             flash(JSON.stringify({ timestamp: Math.floor(Date.now() / 1000), generationId: global('TDS_Active_Generation') || null,

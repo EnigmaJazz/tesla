@@ -26,7 +26,7 @@ action — always reference the file so the checked-in code is what runs.
 
 **Quiet logs.** The scripts report each event with `flash()` as one line of JSON, so a planning pass shows many toasts. The wrapper can give a script its own `flash`: write the JSON lines to `Data/TDS_Log.txt`, and show only severity `error` and plain text. Clear the file at the start of each sync.
 
-**Days off.** Alpha does not plan work on a bank holiday in England and Wales, or during leave. Bank holidays are calculated, so the phone needs no holiday calendar. An event is work when its calendar name contains `Work`. On a bank holiday, the word `work` in its title or location also counts. Leave applies only to the `Work` calendar. Put `#essential` in an event to keep a shift on a day off.
+**Days off.** Alpha does not plan work on a bank holiday in England and Wales, or during leave. Bank holidays are calculated, so the phone needs no holiday calendar. An event is work when its calendar name contains `Work`. On a bank holiday, these also count: the word `work` in the title or location, `#work` in the description, and a series that has a day of `Auto_Base_Hours` or more on another weekday in the next 8 days. Leave applies only to the `Work` calendar. Put `#essential` in an event to keep a shift on a day off.
 
 **Battery estimate.** `Dashboard.js` reads `%Car_Battery`, `%Car_Charge_Limit` (percent), `%Max_Range` and `%Home_Charge_Rate` (range units for each hour; default 25 miles or 40 km, a 7 kW charger). It goes through all car legs. A stay at a charger adds only the range that its length permits. A night away from a charger, or a stretch that the car cannot complete, gets its own lines in `%ui_sub` and `%ui_batt_alert`.
 
