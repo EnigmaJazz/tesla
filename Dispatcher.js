@@ -15,6 +15,8 @@ if (DATA_ROOT.charAt(DATA_ROOT.length - 1) !== "/") { DATA_ROOT += "/"; }
 // ==========================================
 
 const IDLE_SYNC_MINS = 60;  // INV-0.6 AC-10: idle sync default when no actionable trip.
+const GENERATED_LEG_ID = /^(REC|PIT|EOD)_/;  // Planner legs: to the car, a break at the base, a return.
+const OPEN_ENDED_START_SECS = 60;  // A return leg that starts within this time has no fixed start.
 const SOON_SYNC_MINS = 10;  // Bucket for actionable heads within 30 minutes (replaces the stale-leg 3-min loop).
 const ACTIONABLE_LOOKAHEAD_SECS = 86400;  // First-slice default lookahead; per-leg relevanceDeadlineUnix is second slice.
 const FUTURE_TRIP_HORIZON_SECS = 86400;  // Absolute-time selection horizon; distinct from the later schedule-push gate.
@@ -59,6 +61,11 @@ function localPlanningDay(targetUnixSecs) {
     let m = ("0" + (d.getMonth() + 1)).slice(-2);
     let day = ("0" + d.getDate()).slice(-2);
     return y + "-" + m + "-" + day;
+}
+
+// A leg to the car or to the base that starts as soon as the user is ready.
+function isOpenEndedLeg(leg) {
+    return !!leg && leg.departurePolicy === "ASAP" && GENERATED_LEG_ID.test(leg.targetEventId || "");
 }
 
 function getDist(lat1, lon1, lat2, lon2) {
@@ -367,6 +374,14 @@ try {
         }
     }
 
+    // A return to the base or the car with no fixed time starts "now" on every
+    // pass, so it never becomes due. With the car not connected, it must not start
+    // the climate again and again, or keep the short sync interval.
+    const firstTimedIdx = master.findIndex(function (l) { return !isOpenEndedLeg(l); });
+    const isOpenEndedReturn = manualTrip === null && targetDrive !== undefined && firstTimedIdx !== 0
+        && (global('Car_Connected') || "").toLowerCase() !== "true"
+        && (parseInt(master[0].departUnix, 10) || 0) <= nowSec + OPEN_ENDED_START_SECS;
+
     if (targetDrive) {
         var dTime    = parseInt(targetDrive.departUnix || targetDrive.time || 0);
         var title    = targetDrive.targetTitle || targetDrive.loc || "Destination";
@@ -383,7 +398,7 @@ try {
         var grantSchedulePush  = (timeToDepart > SCHEDULE_MIN_LEAD_SECS && timeToDepart <= ACTIONABLE_LOOKAHEAD_SECS && (lastCommittedSched === 0 || timeDeltaSecs > SCHEDULE_CHANGE_TOLERANCE_SECS));
         
         var lastHvacPush = parseInt(global('Tesla_Last_HVAC_Unix')) || 0;
-        var grantHvacPush = (timeToDepart >= HVAC_OPEN_START_SECS && timeToDepart <= HVAC_OPEN_END_SECS && (nowSec - lastHvacPush > HVAC_COOLDOWN_SECS));
+        var grantHvacPush = (!(isOpenEndedReturn && isOpenEndedLeg(targetDrive)) && timeToDepart >= HVAC_OPEN_START_SECS && timeToDepart <= HVAC_OPEN_END_SECS && (nowSec - lastHvacPush > HVAC_COOLDOWN_SECS));
 
         // A manual request stays open until its deadline: the car can connect
         // some minutes after the request.
@@ -636,6 +651,22 @@ try {
         else if (gapMins > SYNC_GAP_LOW_MINS) syncIntervalMins = SYNC_INTERVAL_LOW_MINS;
         // If targetDrive is overdue, gapMins is negative → SOON_SYNC_MINS; IDLE_SYNC_ENGAGED is reserved for the empty-master / all-truly-stale case.
         else syncIntervalMins = SOON_SYNC_MINS;
+    }
+
+    if (!isActionLocked && isOpenEndedReturn) {
+        const timedLeg = firstTimedIdx === -1 ? null : master[firstTimedIdx];
+        const timedGapMins = timedLeg ? Math.floor((timedLeg.departUnix - nowSec) / 60) : SYNC_GAP_HIGH_MINS;
+        syncIntervalMins = timedGapMins > SYNC_GAP_MED_MINS ? IDLE_SYNC_MINS
+            : (timedGapMins > SYNC_GAP_LOW_MINS ? SYNC_INTERVAL_LOW_MINS : SOON_SYNC_MINS);
+        flash(JSON.stringify({
+            timestamp: nowSec,
+            generationId: global('TDS_Active_Generation') || null,
+            component: "Dispatcher",
+            severity: "info",
+            code: "OPEN_ENDED_RETURN_SYNC",
+            tripId: master[0].targetEventId || null,
+            details: { syncIntervalMins: syncIntervalMins, timedTripId: timedLeg ? (timedLeg.targetEventId || null) : null }
+        }));
     }
 
     var nextSyncMs = Date.now() + (syncIntervalMins * MS_PER_MINUTE);

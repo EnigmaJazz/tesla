@@ -79,6 +79,15 @@ const tests = {
     });
   },
   'on a walk close to the event time, leave now': () => assert.equal(rows([DINNER], { now: at(25, 17) - 900, loc: NEAR_HOME, car: HOME })[0].departurePolicy, 'ASAP'),
+  'on foot with the car away from home, the plan does not go home before a later event': () => {
+    const r = rows([DINNER], { now: at(25, 13), loc: '52.103,-2.3', car: AWAY }).slice(0, 2);
+    assert.deepEqual(r.map((x) => x.rowType), ['RECOVERY', 'EVENT']);
+    r.forEach((x) => assert.equal(x.departurePolicy, 'JIT'));
+  },
+  'in the car away from home, the plan offers the break at home': () => {
+    const r = rows([DINNER], { now: at(25, 13), loc: AWAY, car: AWAY, paired: 'true' });
+    assert.equal(r[0].rowType, 'PITSTOP');
+  },
   'an unplanned trip returns home before work next week': () => assertHome(rows([WORK], {})),
   'a logged stop returns home when the stop ends': () => assertHome(rows([WORK], { bases: STOP }), at(25, 17)),
   'a skipped pitstop does not cancel the overnight return': () => assertHome(rows([WORK], { overrides: { Skipped_Pitstops: workId } })),

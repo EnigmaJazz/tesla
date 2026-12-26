@@ -1691,7 +1691,10 @@ try {
                 let isForcedPitstop = (csvHasOccurrence(getOvr('Forced_Pitstops'), evId) || hasExactOverride(evId, "pitstop", "forced"));
                 let isLongGap       = (preGap >= LONG_GAP_SECS); 
 
-                if (isForcedPitstop || isLongGap) {
+                // On foot, a break at the base is only an offer: the walk to the car
+                // waits for the event. The plan adds the break when the car connects.
+                const breakIsOptional = isOutOnFoot && !isOvernightGap(state.time);
+                if (isForcedPitstop || (isLongGap && !breakIsOptional)) {
                     if ((state.time + totalDetour) > evStartTarget) { 
                         let dayTag = getDayPrefix(evStart, nowSec);
                         let safeEvTitle = evTitle.replace(/[~|,]/g, "");
