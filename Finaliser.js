@@ -28,6 +28,8 @@ const GEOFENCE_RADIUS_M = 200;          // arrival/departure geofence radius
 const ARRIVAL_ACCURACY_M = 150;         // observed-arrival accuracy
 const DEPARTURE_LEAD_SECS = 7200;       // eligibility pre-start window (2h)
 const ELIGIBILITY_GRACE_SECS = 14400;   // post-end grace window (4h)
+const ATTENDED_LEAD_SECS = 1800;        // an arrival this long before the start is attendance
+const STAY_REST_MAX_SECS = 21600;       // rest of a stay (6h) that is not a night to sleep there
 const GEOFENCE_LOOKAHEAD_SECS = 43200;  // 12h geofence generation limit
 
 // INV-0.2: DST-safe LOCAL day-boundary comparison. The device timezone IS the
@@ -225,7 +227,7 @@ try {
             if (stateTrips) {
                 for (let tk in stateTrips) {
                     if (stateTrips.hasOwnProperty(tk) && typeof stateTrips[tk].observedArrivalUnix === "number") {
-                        arrivalMem[tk] = true;
+                        arrivalMem[tk] = stateTrips[tk].observedArrivalUnix;
                     }
                 }
             }
@@ -234,6 +236,53 @@ try {
         flash(JSON.stringify({ timestamp: Math.floor(Date.now() / 1000), generationId: global('TDS_Active_Generation') || null,
             component: "Finaliser", severity: "warn", code: "TRIP_STATE_READ_FAILED", tripId: null, details: { reason: String(e && e.message || e) } }));
     }
+    const completeEvent = function (ev) {
+        completed.push(ev.id);
+        // Phase 3 PR-C / REQ-6F2-1: stage COMPLETE_DROPIN for the Trip
+        // State Reducer through the observation accumulator — the serial
+        // last-wins par1/par2 would clobber the first observation. The
+        // completion record lands in reducer state
+        // (state.completedDropins); an invalid generationId is
+        // flush-skipped and logged, never staged (REQ-6F2-2, SCN-6F2-3).
+        const dropinPayload = {
+            generationId: global("TDS_Active_Generation") || "gen:0:0000",
+            dropinId: ev.id,
+            tripId: ev.id,
+            at: nowSec
+        };
+        if (STATE_CMD_GEN_REGEX.test(dropinPayload.generationId)) {
+            observedReducerCommands.push({ command: "COMPLETE_DROPIN", payload: dropinPayload });
+            if (typeof reducer === "function") {
+                let r = reducer("COMPLETE_DROPIN", dropinPayload);
+                if (typeof r === "string" && r.indexOf("OK") !== 0) {
+                    flash(JSON.stringify({ timestamp: nowSec, generationId: dropinPayload.generationId,
+                        component: "Finaliser", severity: "ERROR", code: "COMPLETE_DROPIN_REJECTED", tripId: ev.id, details: { reason: r } }));
+                }
+            }
+        } else {
+            flash(JSON.stringify({ timestamp: nowSec, generationId: dropinPayload.generationId,
+                component: "Finaliser", severity: "warn", code: "OBS_BATCH_FLUSH_SKIPPED", tripId: ev.id,
+                details: { command: "COMPLETE_DROPIN", reason: "invalid generationId" } }));
+        }
+    };
+
+    // The user was at this event and is at home again: do not send the user back.
+    // An arrival counts only near or after the start, because a visit to the same
+    // place earlier in the day is not attendance. The end of a stay (_OUT) follows
+    // its start (_IN), but not when the user still has to sleep there.
+    const homeParts = (global('Home_Coords') || UNUSABLE_COORDS).split(",");
+    const dHome = getDist(cLat, cLon, parseFloat(homeParts[0]), parseFloat(homeParts[1]));
+    const isAttendedAndHome = function (ev) {
+        if (ev.isDropin || !(dHome <= GEOFENCE_RADIUS_M) || !ev.coords || ev.coords === UNUSABLE_COORDS) return false;
+        const evParts = ev.coords.split(",");
+        if (!(getDist(cLat, cLon, parseFloat(evParts[0]), parseFloat(evParts[1])) > GEOFENCE_RADIUS_M)) return false;
+        if (/_OUT$/.test(ev.id)) {
+            return completed.indexOf(ev.id.replace(/_OUT$/, "_IN")) !== -1
+                && (isSameLocalDay(ev.end, nowSec) || ev.end - nowSec < STAY_REST_MAX_SECS);
+        }
+        return nowSec >= ev.start && arrivalMem[ev.id] >= ev.start - ATTENDED_LEAD_SECS;
+    };
+
     let survivingEvents = [];
     
     for (let i = 0; i < validEvents.length; i++) {
@@ -260,33 +309,7 @@ try {
                 // [SURGICAL UPGRADE: Strict Event Purge Protection]
                 if (ev.isDropin || nowSec > ev.end) {
                     if (completed.indexOf(ev.id) === -1) {
-                        completed.push(ev.id);
-                        // Phase 3 PR-C / REQ-6F2-1: stage COMPLETE_DROPIN for the Trip
-                        // State Reducer through the observation accumulator — the serial
-                        // last-wins par1/par2 would clobber the first observation. The
-                        // completion record lands in reducer state
-                        // (state.completedDropins); an invalid generationId is
-                        // flush-skipped and logged, never staged (REQ-6F2-2, SCN-6F2-3).
-                        const dropinPayload = {
-                            generationId: global("TDS_Active_Generation") || "gen:0:0000",
-                            dropinId: ev.id,
-                            tripId: ev.id,
-                            at: nowSec
-                        };
-                        if (STATE_CMD_GEN_REGEX.test(dropinPayload.generationId)) {
-                            observedReducerCommands.push({ command: "COMPLETE_DROPIN", payload: dropinPayload });
-                            if (typeof reducer === "function") {
-                                let r = reducer("COMPLETE_DROPIN", dropinPayload);
-                                if (typeof r === "string" && r.indexOf("OK") !== 0) {
-                                    flash(JSON.stringify({ timestamp: nowSec, generationId: dropinPayload.generationId,
-                                        component: "Finaliser", severity: "ERROR", code: "COMPLETE_DROPIN_REJECTED", tripId: ev.id, details: { reason: r } }));
-                                }
-                            }
-                        } else {
-                            flash(JSON.stringify({ timestamp: nowSec, generationId: dropinPayload.generationId,
-                                component: "Finaliser", severity: "warn", code: "OBS_BATCH_FLUSH_SKIPPED", tripId: ev.id,
-                                details: { command: "COMPLETE_DROPIN", reason: "invalid generationId" } }));
-                        }
+                        completeEvent(ev);
                     }
                 }
             }
@@ -296,8 +319,10 @@ try {
                 // membership checks). The map is seeded from reducer state
                 // (observedArrivalUnix) and grows in-pass; a suffix-colliding id
                 // can never suppress a legitimate arrival observation.
-                if (!arrivalMem[ev.id]) {
-                    arrivalMem[ev.id] = true;
+                // An early visit does not hide the arrival for the event itself.
+                const attendedFrom = ev.start - ATTENDED_LEAD_SECS;
+                if (!arrivalMem[ev.id] || (arrivalMem[ev.id] < attendedFrom && nowSec >= attendedFrom)) {
+                    arrivalMem[ev.id] = nowSec;
                     // Phase 3 PR-B: record arrival observation in reducer-managed state.
                     // The legacy Arrival_Memory override remains as a read-side fallback
                     // for components that have not yet been migrated to state.trips[].
@@ -311,6 +336,12 @@ try {
             }
         }
         
+        if (completed.indexOf(ev.id) === -1 && isAttendedAndHome(ev)) {
+            completeEvent(ev);
+            flash(JSON.stringify({ timestamp: nowSec, generationId: global('TDS_Active_Generation') || null,
+                component: "Finaliser", severity: "info", code: "ATTENDED_EVENT_COMPLETED", tripId: ev.id, details: { reason: "at home after the visit" } }));
+        }
+
         if (completed.indexOf(ev.id) === -1) survivingEvents.push(ev);
     }
     
@@ -355,6 +386,8 @@ try {
         let bases = baseStr.split("|");
         for (let b = 0; b < bases.length; b++) {
             let parts = bases[b].split("~");
+            // A stay that the user has finished is not a base to return to.
+            if (parts[6] && completed.indexOf(parts[6] + "_OUT") !== -1) continue;
             let bLocClean = (parts[5] || "").trim().toLowerCase();
             if (diskLower[bLocClean]) parts[2] = diskLower[bLocClean];
             finalBaseStr += (finalBaseStr.length > 0 ? "|" : "") + parts.join("~");

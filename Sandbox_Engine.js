@@ -35,6 +35,7 @@ const GHOST_ATTACH_GRACE_SECS = 7200;     // ghost-attachment window
 const GHOST_ATTACH_HORIZON_SECS = 43200;  // dropin attachment horizon (12h)
 const ARRIVAL_SKIP_FORCED_RADIUS_M = 50;  // arrival-skip radius when forced
 const ARRIVAL_SKIP_RADIUS_M = 200;        // arrival-skip radius
+const MISSED_EVENT_MIN_SECS = 3600;       // shorter events (a pick-up) are still worth a late arrival
 const ARRIVAL_SKIP_WINDOW_SECS = 10800;   // arrival-skip relevance window (3h)
 const LONG_GAP_SECS = 10800;              // pitstop long-gap threshold (3h)
 const PITSTOP_BUFFER_SECS = 1800;         // pitstop stay/detour buffer (30m)
@@ -411,6 +412,9 @@ function localDayBoundaryUnix(unixSec) {
     return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 1000;
 }
 
+// A stay that ends before the user can arrive. It is not a base in this pass.
+let sbMissedStayId = "";
+
 function getBase(targetTimeSecs) {
     let baseCoords = global('Home_Coords') || "0,0"; 
     let baseName = "Home"; 
@@ -428,6 +432,7 @@ function getBase(targetTimeSecs) {
             let bEnd = parseFloat(parts[1]);
             
             let bId = parts[BASE_FIELD_ID];
+            if (bId && bId === sbMissedStayId) continue;
             if (bId) {
                 bEnd = getTrimmedEnd(bId, bEnd, bStart, trimmedEventsRaw);
                 bEnd = getTrimmedEnd(bId + "_OUT", bEnd, bStart, trimmedEventsRaw);
@@ -915,6 +920,8 @@ try {
         // The event that the user has reached without a planned leg, and the
         // live position (for example the car park) near it.
         let liveArrival = null;
+        // The planner snaps a live position to a place near it. A row for an arrival
+        // needs the measured position, or it becomes a short walk to that place.
         const isLivePosition = function (coords) {
             const a = coords.split(","), b = (global('User_Loc') || "0,0").split(",");
             return getDist(parseFloat(a[0]), parseFloat(a[1]), parseFloat(b[0]), parseFloat(b[1])) < SNAP_RADIUS_M;
@@ -1450,7 +1457,7 @@ try {
                 // the event coordinates would plan a walk in at the end of the stay,
                 // so the row keeps the live position and makes no travel leg.
                 let observedCoords = evCoords;
-                if (isLivePosition(state.loc)) observedCoords = state.loc;
+                if (isLivePosition(state.loc)) observedCoords = global('User_Loc');
                 else if (liveArrival && liveArrival.coords === evCoords && queue.length === 0) observedCoords = liveArrival.from;
                 state.loc = evCoords;
                 simAtBase = false;
@@ -1607,7 +1614,7 @@ try {
             let arrivalSkipRadius = routeToEv.isForced ? ARRIVAL_SKIP_FORCED_RADIUS_M : ARRIVAL_SKIP_RADIUS_M;
 
             if (!ev.isDropin && (distToEventDirect < arrivalSkipRadius || (isMeetingLatched && distToEventDirect < LATCH_RELEASE_RADIUS_M)) && (evStart - state.time) < ARRIVAL_SKIP_WINDOW_SECS && state.time < evDeadline) {
-                if (isLivePosition(state.loc)) liveArrival = { coords: evCoords, from: state.loc };
+                if (isLivePosition(state.loc)) liveArrival = { coords: evCoords, from: global('User_Loc') };
                 let currentIgnoredPref = getLatenessMode(evId, ignoredLateness);
                 if (currentIgnoredPref === "fixed") state.time = Math.max(state.time, evEnd) + evDepBufSecs;
                 else state.time = Math.max(state.time, evStartTarget) + evArrBufSecs + (evEnd - evStart) + evDepBufSecs;
@@ -1784,6 +1791,22 @@ try {
             }
 
             let testTargetTime = state.time + estTravelSecs;
+
+            // The user is still at the base and would arrive after the end of an event
+            // that is in progress. The user can keep it: #essential, #late, or the
+            // lateness choice.
+            const acceptsLateness = isEssential || csvHasOccurrence(ignoredLateness, evId) || hasExactOverride(evId, "ignoreLateness") || /(#late)\b/i.test(evText);
+            const isEndOfMissedStay = sbMissedStayId !== "" && evId === sbMissedStayId + "_OUT";
+            if (isEndOfMissedStay || (queue.length === 0 && !isContinuation && simAtBase && !ev.isDropin && !acceptsLateness && evStart <= nowSec
+                && evDeadline - evStart >= MISSED_EVENT_MIN_SECS && testTargetTime >= evDeadline)) {
+                if (/_IN$/.test(evId)) sbMissedStayId = evId.replace(/_IN$/, "");
+                flash(JSON.stringify({ timestamp: nowSec, generationId: global('TDS_Active_Generation') || null,
+                    component: "Sandbox", severity: "INFO", code: "ENDED_EVENT_NOT_PLANNED", tripId: evId,
+                    details: { arriveUnix: testTargetTime, endUnix: evDeadline } }));
+                blockMode = blockModeAtEntry;
+                dailyWalkDist = dailyWalkAtEntry;
+                skipIdx = i + 1; continue;
+            }
             let currentLegStable = (i === idx) ? state.isStableOrigin.toString() : "true";
             
             if (currentLegStable === "false" && i === idx) isBypassed = true;
