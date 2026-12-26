@@ -109,6 +109,7 @@ function getOvr(key) { return OVR[key] || ""; }
 // read ONCE at module top (single-snapshot-per-pass) from
 // state.completedStops; the legacy global is no longer read or written.
 let completedStopsRaw = "";
+const sbArrivals = {}; // exact trip id -> observed arrival time
 try {
     const stRaw = readFile(DATA_ROOT + "TDS_Trip_State.json") || "";
     if (!stRaw) {
@@ -126,6 +127,10 @@ try {
             if (stopMap.hasOwnProperty(sk)) stopKeys.push(sk);
         }
         completedStopsRaw = stopKeys.join(",");
+        const arrivalTrips = parsedState.trips || {};
+        for (let tk in arrivalTrips) {
+            if (arrivalTrips.hasOwnProperty(tk) && arrivalTrips[tk] && typeof arrivalTrips[tk].observedArrivalUnix === "number") sbArrivals[tk] = arrivalTrips[tk].observedArrivalUnix;
+        }
     }
 } catch (e) {
     flash(JSON.stringify({ timestamp: Math.floor(Date.now() / 1000), generationId: global('TDS_Active_Generation') || null,
@@ -1615,9 +1620,14 @@ try {
 
             if (!ev.isDropin && (distToEventDirect < arrivalSkipRadius || (isMeetingLatched && distToEventDirect < LATCH_RELEASE_RADIUS_M)) && (evStart - state.time) < ARRIVAL_SKIP_WINDOW_SECS && state.time < evDeadline) {
                 if (isLivePosition(state.loc)) liveArrival = { coords: evCoords, from: global('User_Loc') };
-                let currentIgnoredPref = getLatenessMode(evId, ignoredLateness);
-                if (currentIgnoredPref === "fixed") state.time = Math.max(state.time, evEnd) + evDepBufSecs;
-                else state.time = Math.max(state.time, evStartTarget) + evArrBufSecs + (evEnd - evStart) + evDepBufSecs;
+                // The user is at the event, so it ends at its calendar time. Only an
+                // accepted late start moves the end, and it counts from the arrival:
+                // from the time of this pass, the end would move at each sync.
+                const acceptedLateness = csvHasOccurrence(ignoredLateness, evId) || hasExactOverride(evId, "ignoreLateness");
+                if (acceptedLateness && getLatenessMode(evId, ignoredLateness) !== "fixed") {
+                    const arrivedUnix = sbArrivals[evId] || state.time;
+                    state.time = Math.max(state.time, Math.max(arrivedUnix, evStartTarget) + evArrBufSecs + (evEnd - evStart)) + evDepBufSecs;
+                } else state.time = Math.max(state.time, evEnd) + evDepBufSecs;
                 state.loc = evCoords; 
                 simAtBase = false;
                 skipIdx = i + 1; continue;
