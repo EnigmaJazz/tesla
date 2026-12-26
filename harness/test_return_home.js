@@ -27,7 +27,7 @@ function rows(events, o) {
   const loc = o.loc || AWAY, car = o.car || AWAY, now = o.now || NOW;
   const { sandbox, store } = createSandbox({ files, nowMs: now * 1000, serialMode: true,
     locals: { idx: '1', virtual_loc: loc, vcar_loc: car, virtual_time: String(now), tds_pass_id: 'p1' },
-    globals: { TDS_Active_Generation: GEN, Home_Coords: HOME, User_Loc: loc, Car_Loc: car, User_At_Base: o.atBase || 'false', Current_Status: 'Idle', Departure_Buffer_Mins: '5', Arrival_Buffer_Mins: '5', Max_Walk_Meters: '8046' } });
+    globals: { TDS_Active_Generation: GEN, Home_Coords: HOME, User_Loc: loc, Car_Loc: car, User_At_Base: o.atBase || 'false', Car_Connected: o.paired || 'false', Current_Status: 'Idle', Departure_Buffer_Mins: '5', Arrival_Buffer_Mins: '5', Max_Walk_Meters: '8046' } });
   const p = path.resolve(__dirname, '..', 'Sandbox_Engine.js');
   sandbox.__currentScriptPath = p;
   runScript(p, sandbox, store);
@@ -49,7 +49,36 @@ function assertHome(r, leaveUnix) {
   if (leaveUnix) assert.equal(r[0].apiTimeUnix, leaveUnix);
 }
 
+const DINNER = { id: 'dn_' + at(25, 17).toString(36), title: 'Dinner', desc: '', start: at(25, 17), end: at(25, 19), loc: 'office', coords: OFFICE };
+const NEAR_HOME = '51.9054,-2.1', WALK_PATH = '51.965,-2.02', CAR_PARK = '51.96,-2.02';
+// The plan that an earlier pass made: walk to the car now. It gives the status "Walking".
+const LEAVE_NOW = [{ targetEventId: 'REC_EV_' + DINNER.id, targetTitle: 'Car', targetCoords: HOME, mode: 'WALK', departUnix: NOW - 60, arriveUnix: NOW + 400, durationSecs: 460 }];
+function assertWaits(r, first) {
+  assert.equal(r[0].title, first);
+  r.filter((x) => x.rowType === 'RECOVERY' || x.rowType === 'EVENT').forEach((x) => {
+    assert.equal(x.departurePolicy, 'JIT', x.title);
+    assert(x.apiTimeUnix > at(25, 16) && x.apiTimeUnix < at(25, 17), x.title + ' ' + x.apiTimeUnix);
+  });
+}
+
 const tests = {
+  'on a walk with the car at home, the next event does not start now': () => assertWaits(rows([DINNER], { loc: NEAR_HOME, car: HOME }), 'Car'),
+  'on a walk from a parked car, the next event does not start now': () => assertWaits(rows([Object.assign({}, DINNER)], { now: at(25, 14.5), loc: WALK_PATH, car: CAR_PARK }), 'Car'),
+  'next to the parked car, the next event does not start now': () => assertWaits(rows([DINNER], { now: at(25, 14.5), loc: CAR_PARK, car: CAR_PARK }), 'Dinner'),
+  'an earlier plan to leave now does not repeat itself': () => assertWaits(rows([DINNER], { loc: NEAR_HOME, car: HOME, itinerary: LEAVE_NOW }), 'Car'),
+  'in the car, the drive to the next event starts at once': () => {
+    const r = rows([DINNER], { now: at(25, 14.5), loc: CAR_PARK, car: CAR_PARK, paired: 'true' });
+    assert.equal(r[0].departurePolicy, 'ASAP');
+  },
+  'on a walk, a drop-in today waits for its calendar time': () => {
+    const drop = { id: 'ds_' + at(25, 17).toString(36), title: 'Shop #dropin', desc: '', start: at(25, 17), end: at(25, 17.5), duration: 1800, isDropin: true, loc: 'office', coords: OFFICE };
+    [[drop], [drop, WORK]].forEach((events) => {
+      const car = rows(events, { loc: NEAR_HOME, car: HOME })[0];
+      assert.equal(car.departurePolicy, 'JIT');
+      assert(car.apiTimeUnix > at(25, 16) && car.apiTimeUnix < at(25, 17), String(car.apiTimeUnix));
+    });
+  },
+  'on a walk close to the event time, leave now': () => assert.equal(rows([DINNER], { now: at(25, 17) - 900, loc: NEAR_HOME, car: HOME })[0].departurePolicy, 'ASAP'),
   'an unplanned trip returns home before work next week': () => assertHome(rows([WORK], {})),
   'a logged stop returns home when the stop ends': () => assertHome(rows([WORK], { bases: STOP }), at(25, 17)),
   'a skipped pitstop does not cancel the overnight return': () => assertHome(rows([WORK], { overrides: { Skipped_Pitstops: workId } })),

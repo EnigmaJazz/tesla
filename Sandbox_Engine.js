@@ -1371,7 +1371,13 @@ try {
             let evLoc = ev.loc || "Unknown Location"; let evDesc = ev.desc || "";
             let evText = evTitle + " " + evDesc;
             
-            let isPrevBase = simAtBase;
+            // The user is out of the car: the first leg of a live pass, away from the
+            // base, with the car not paired. "Leave at once" is for travel between
+            // events, so this leg waits until the event needs it. A paired car is the
+            // evidence of travel: a travel status can come from the previous plan.
+            const isOutOnFoot = i === idx && idx === 1 && !isContinuation && !simAtBase
+                && (global('Car_Connected') || "").toLowerCase() !== "true";
+            let isPrevBase = simAtBase || isOutOnFoot;
             let isEssential = ev.isEssential || /(#essential)/i.test(evText);
 
             let evEnd = getTrimmedEnd(evId, forceSeconds(ev.end), evStart, trimmedEventsRaw);
@@ -1575,6 +1581,11 @@ try {
                     } else {
                         evStartTarget = closeUnix - (ev.duration || 0) - evArrBufSecs;
                     }
+                    // On foot, wait for the calendar time, and not for the closing time
+                    // or for an event on a later day.
+                    if (isOutOnFoot && (!nextStrict || localPlanningDay(forceSeconds(nextStrict.start)) !== evPlanningDay)) {
+                        evStartTarget = Math.min(evStartTarget, Math.max(evStart - evArrBufSecs, openUnix));
+                    }
                 } else {
                     evStartTarget = evStart - evArrBufSecs;
                     evStartTarget = Math.min(evStartTarget, closeUnix - (ev.duration || 0) - evArrBufSecs);
@@ -1647,9 +1658,13 @@ try {
             // cancel the return at the end of the day.
             const pitstopSkipped = !isOvernightGap(state.time)
                 && (csvHasOccurrence(getOvr('Skipped_Pitstops'), evId) || hasExactOverride(evId, "pitstop", "skipped"));
+            // With the car at the base, a walk ends there without a planned break.
+            const walkEndsAtCar = isOutOnFoot && !isOvernightGap(state.time) && activeBase.coords !== UNUSABLE_COORDS
+                && distBetween(state.carLoc, activeBase.coords) <= BASE_DISTANCE_M
+                && !csvHasOccurrence(getOvr('Forced_Pitstops'), evId) && !hasExactOverride(evId, "pitstop", "forced");
             let distToBaseCheck = activeBase.coords !== UNUSABLE_COORDS ? getDist(parseFloat(state.loc.split(",")[0]), parseFloat(state.loc.split(",")[1]), parseFloat(activeBase.coords.split(",")[0]), parseFloat(activeBase.coords.split(",")[1])) : DIST_UNKNOWN_SENTINEL;
             
-            if (preGap > 0 && activeBase.coords !== UNUSABLE_COORDS && distToBaseCheck > BASE_DISTANCE_M && !pitstopSkipped) {
+            if (preGap > 0 && activeBase.coords !== UNUSABLE_COORDS && distToBaseCheck > BASE_DISTANCE_M && !pitstopSkipped && !walkEndsAtCar) {
                 let routeToBase = calcMode(state.loc, activeBase.coords, evStartStr, "", evId); let recTimeBase = 0;
                 
                 let carDistToBasePit = getDist(parseFloat(state.carLoc.split(",")[0]), parseFloat(state.carLoc.split(",")[1]), parseFloat(activeBase.coords.split(",")[0]), parseFloat(activeBase.coords.split(",")[1]));
@@ -1995,11 +2010,14 @@ try {
             // Never leave today for an event on a later day: the walk to the car
             // and the drive both wait until that event needs them.
             const leavesLaterDay = isOvernightGap(state.time);
+            const latestLeave = (isDepart ? evStart : (ev.isDropin && isAttachedDropin) ? Math.max(openUnix, evStartTarget) : evStartTarget) - (isDepart ? recWalkSecs : estTravelSecs);
+            const waitsOnFoot = isOutOnFoot && latestLeave - state.time > DEPARTURE_WINDOW_SECS;
             if (routeToEv.mode === "DRIVE" && carDist > CAR_RECOVERY_RADIUS_M) {
                 if (leavesLaterDay) state.time = Math.max(state.time, evStartTarget - estTravelSecs);
+                else if (waitsOnFoot) state.time = latestLeave;
                 let recMode5 = getRecoveryMode(state.loc, state.carLoc, carDist);
                 let rTime = getCachedTime(state.loc, state.carLoc, recMode5, state.time) || Math.round(carDist / getSpeed(recMode5));
-                enqueueTypedRow({ rowType: "RECOVERY", title: "Car", coords: state.carLoc, mode: recMode5, displayTime: state.time, departTime: (state.time + rTime), pitstopState: "false", apiTimeType: "DEPART", apiTimeUnix: state.time, evId: "REC_EV_" + evId, evLoc: state.carLoc, engineLateMins: 0, currentLegStable: false, dropinStatusFlag: "none", safeDesc: "Vehicle Retrieval", adHoc: [], departurePolicy: leavesLaterDay ? "JIT" : "ASAP" });
+                enqueueTypedRow({ rowType: "RECOVERY", title: "Car", coords: state.carLoc, mode: recMode5, displayTime: state.time, departTime: (state.time + rTime), pitstopState: "false", apiTimeType: "DEPART", apiTimeUnix: state.time, evId: "REC_EV_" + evId, evLoc: state.carLoc, engineLateMins: 0, currentLegStable: false, dropinStatusFlag: "none", safeDesc: "Vehicle Retrieval", adHoc: [], departurePolicy: (leavesLaterDay || waitsOnFoot) ? "JIT" : "ASAP" });
                 state.time += rTime; state.loc = state.carLoc; 
             }
 
@@ -2038,9 +2056,10 @@ try {
             
             const legPolicy = (() => {
                 if (pitstopState === "end_of_day") return "ASAP";
+                if (waitsOnFoot) return "JIT";
                 if (apiTimeType === "ACTIVE_TRAVEL" || activeInProgress || trueDepartureTime <= nowSec) return "ASAP";
                 if (leavesLaterDay) return "JIT";
-                if (!isPrevBase) return "ASAP";
+                if (!simAtBase) return "ASAP";
                 if (dropinStatusFlag === "attached_dropin") return "ASAP";
                 if (currentLegStable === "false" || pitstopState === "forced") return "ASAP";
                 return "JIT";
