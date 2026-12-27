@@ -17,6 +17,7 @@ if (DATA_ROOT.charAt(DATA_ROOT.length - 1) !== "/") { DATA_ROOT += "/"; }
 const IDLE_SYNC_MINS = 60;  // INV-0.6 AC-10: idle sync default when no actionable trip.
 const GENERATED_LEG_ID = /^(REC|PIT|EOD)_/;  // Planner legs: to the car, a break at the base, a return.
 const OPEN_ENDED_START_SECS = 60;  // A return leg that starts within this time has no fixed start.
+const AT_TARGET_RADIUS_M = 200;  // The user is already at the target of a leg.
 const SOON_SYNC_MINS = 10;  // Bucket for actionable heads within 30 minutes (replaces the stale-leg 3-min loop).
 const ACTIONABLE_LOOKAHEAD_SECS = 86400;  // First-slice default lookahead; per-leg relevanceDeadlineUnix is second slice.
 const FUTURE_TRIP_HORIZON_SECS = 86400;  // Absolute-time selection horizon; distinct from the later schedule-push gate.
@@ -66,6 +67,17 @@ function localPlanningDay(targetUnixSecs) {
 // A leg to the car or to the base that starts as soon as the user is ready.
 function isOpenEndedLeg(leg) {
     return !!leg && leg.departurePolicy === "ASAP" && GENERATED_LEG_ID.test(leg.targetEventId || "");
+}
+
+// The user is in the car, the leg is late, and the user is not at its target yet.
+// An unknown position keeps the usual order.
+function isLateDriveInCar(leg) {
+    if (!leg || (leg.mode || "").toUpperCase() !== "DRIVE") return false;
+    if ((global('Car_Connected') || "").toLowerCase() !== "true") return false;
+    const user = (global('User_Loc') || "").split(",").map(parseFloat);
+    const target = (leg.targetCoords || leg.coords || "").split(",").map(parseFloat);
+    const metres = getDist(user[0], user[1], target[0], target[1]);
+    return isFinite(metres) && metres > AT_TARGET_RADIUS_M;
 }
 
 function getDist(lat1, lon1, lat2, lon2) {
@@ -351,7 +363,8 @@ try {
         flash(JSON.stringify({ timestamp: nowSec, generationId: global('TDS_Active_Generation') || null,
             component: "Dispatcher", severity: "info", code: "MANUAL_TRIP_PRIORITISED", tripId: manualTrip.tripId || manualTrip.targetEventId || null,
             details: { requestedAt: manualAt, mode: manualTrip.mode } }));
-    } else if (bestFuture !== null) {
+    } else if (bestFuture !== null && !(tripStateReadable && isLateDriveInCar(bestOverdue))) {
+        // Without the car, a future leg ranks before a late one.
         targetDrive = bestFuture;
         driveIdx = bestFutureIdx;
     } else if (bestOverdue !== null) {
@@ -402,7 +415,9 @@ try {
 
         // A manual request stays open until its deadline: the car can connect
         // some minutes after the request.
-        var isNavWindowOpen = manualTrip !== null || (timeToDepart >= HVAC_OPEN_START_SECS && timeToDepart <= NAV_OPEN_END_SECS);
+        // A trip home that is late because the user stayed longer stays open too.
+        var isLateReturn = timeToDepart < 0 && isOpenEndedLeg(targetDrive) && isLateDriveInCar(targetDrive);
+        var isNavWindowOpen = manualTrip !== null || isLateReturn || (timeToDepart >= HVAC_OPEN_START_SECS && timeToDepart <= NAV_OPEN_END_SECS);
         
         var navPayloadStr = coords; 
         if (evalMode === "DRIVE" && driveIdx !== -1) {
