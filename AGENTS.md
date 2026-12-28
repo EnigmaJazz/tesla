@@ -101,6 +101,8 @@ Any other script that writes one of these is a bug.
 - `Return_to_Base.js`, `Depart_Now.js`, `Unlock.js` — manual-action
   command adapters.
 - `Stop_Logger.js` — submits stable stop-completion commands.
+- `Log_Export.js` — sole writer of `Share/Sync_Log.txt`, the only log that leaves
+  the phone. Copies named values only; never places, titles, ids, dates or trip times.
 - `TDS_Helper.js` — read-only during migration. No generic setter.
 
 ## Logging expectations
