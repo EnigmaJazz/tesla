@@ -43,6 +43,16 @@ function compile(ev, extraRow, extraLegs, empty) {
 }
 
 const tests = {
+  'the end of a stay is not a trip, and is not reported as a missing route': () => {
+    const reject = (from) => {
+      const s = run('Compiler.js', [IN, OUT], [], { tds_pass_id: 'p1', virtual_time: String(at(9, 6)), virtual_loc: from,
+        block_queue: JSON.stringify({ schemaVersion: 1, rows: [{ rowType: 'EVENT', title: 'Office', coords: OFFICE, mode: 'WALK', displayTime: OUT.start, departTime: OUT.end + 300, pitstopState: 'false', apiTimeType: 'DEPART', apiTimeUnix: at(9, 6), evId: OUT.id, evLoc: 'office', engineLateMins: 0, currentLegStable: true, dropinStatusFlag: 'none', safeDesc: '', adHoc: [], routeDurationSecs: null, routeDistanceMiles: null, departurePolicy: 'ASAP', planningDay: '2026-12-28', originSource: 'LIVE_LOCATION' }], eof: false, skipIdxUntil: 0, stepConflict: null, notifications: [] }) }, {}, at(7));
+      assert.deepEqual(JSON.parse(s.locals.par1).itinerary, []);
+      return s.flashLog.map((l) => JSON.parse(l)).filter((l) => /LEG_SKIPPED|LEG_REJECTED/.test(l.code)).map((l) => l.severity + ' ' + l.code);
+    };
+    assert.deepEqual(reject(OFFICE), ['info SAME_PLACE_LEG_SKIPPED']);
+    assert.deepEqual(reject(HOME), ['warn ZERO_DURATION_LEG_REJECTED']);
+  },
   'an event inside the stay leaves in time for its start': () => assert.equal(compile(LUNCH).departUnix, at(12) - 300 - 600),
   'an event after the stay leaves when the stay ends': () => assert.equal(compile(LATE).departUnix, at(17, 5)),
   'a return after lunch waits for the end of the stay': () => {

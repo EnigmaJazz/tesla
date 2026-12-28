@@ -478,7 +478,8 @@ function compileTypedRow(row) {
         apiUnix: apiUnix,
         planningDay: row.planningDay || null,
         originSource: row.originSource || null,
-        passId: passId === null ? undefined : passId
+        passId: passId === null ? undefined : passId,
+        samePlace: !!row.coords && row.coords === local('virtual_loc')
     };
 
     let pendingCompilerRaw = readFile(DATA_ROOT + "Pending_Compiler.json") || "[]";
@@ -776,8 +777,9 @@ function compileTypedRow(row) {
                 timestamp: nowSec,
                 generationId: global('TDS_Active_Generation') || null,
                 component: "Compiler",
-                severity: "warn",
-                code: "ZERO_DURATION_LEG_REJECTED",
+                // The end of a stay is at the place of its start: no travel is correct there.
+                severity: leg.samePlace ? "info" : "warn",
+                code: leg.samePlace ? "SAME_PLACE_LEG_SKIPPED" : "ZERO_DURATION_LEG_REJECTED",
                 tripId: leg.targetEventId || null,
                 details: { apiType: leg.apiType, durationSecs: leg.durationSecs, distanceMiles: leg.distanceMiles, targetTitle: leg.targetTitle, withheldSeconds: withheldSeconds }
             }));
