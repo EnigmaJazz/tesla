@@ -34,6 +34,8 @@ action — always reference the file so the checked-in code is what runs.
 
 **Route during a sync.** A sync plans several days, one leg at a time. The planning task stores the pass id in `%TDS_Open_Pass`, and the sync task clears it before the last Dispatcher run. While it is set, the itinerary holds only a part of the plan. If `%Car_Connected` is `true`, the planning task runs the Dispatcher after each leg until `%TDS_Nav_Pass` equals the pass id. The Dispatcher then sends only the route, and only when a later leg shows that no other stop joins it. A route that can still grow waits, because the car would get its stops twice and in the wrong order.
 
+**Dashboard during a sync.** After the first published leg, the planning task runs `Proc_Render_Dashboard`. The Dashboard marks the plan with "⏳ INTERIM", gives no battery warning, and sets `%TDS_Dash_Pass` to the pass id, so this occurs once for each sync. The sync task shows the full plan at the end.
+
 **Late departure.** If the user stays longer than planned, the trip home is overdue when the car connects. While `%Car_Connected` is `true` and the user is more than 200 m from the target, a late drive ranks before a future trip. A late trip home is sent to the car until its relevance deadline. Clear `%Tesla_Last_Nav` when the car's Bluetooth disconnects (not for a short interruption). If it is not cleared, the route home is not sent when an earlier sync sent the same route, for example on arrival at an event that ends within the hour.
 
 **During an event.** While the user is at an event, it ends at its calendar time. If the user accepted a late start and moved the end, the end counts from the observed arrival, not from the time of the sync.

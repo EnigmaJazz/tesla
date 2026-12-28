@@ -62,6 +62,10 @@ try {
     var master = readActiveGeneration("itinerary");
 
     var total_legs = master.length;
+    // During a planning pass the itinerary holds only the legs planned so far.
+    var openPass = String(global('TDS_Open_Pass') || "").trim();
+    var isInterim = /^\d+$/.test(openPass) && (total_legs === 0 || String(master[total_legs - 1].passId) === openPass);
+    if (isInterim && total_legs > 0) setGlobal('TDS_Dash_Pass', openPass); // the planning task shows one interim plan for each pass
     var lines = []; 
     var idx = 0; 
     
@@ -273,6 +277,9 @@ try {
         lines.push("   ... plus more trips");
     }
 
+    if (isInterim && total_legs === 0) lines = ["⏳ INTERIM: the new plan is not ready yet."];
+    else if (isInterim) lines.unshift("⏳ INTERIM: first trips only. The full plan follows.");
+
     var summary = lines.join("\n");
 
     // ==========================================
@@ -445,7 +452,7 @@ try {
         }
         
         var titleWithSync = currentStatus + (nextSyncStr ? " (Next Sync: " + nextSyncStr + ")" : "");
-        setLocal('ui_next_loc', titleWithSync); 
+        setLocal('ui_next_loc', (isInterim ? "⏳ " : "") + titleWithSync); 
         setLocal('ui_pub_title', currentStatus); 
         
         var nextMode = nTrip.mode;
@@ -526,14 +533,15 @@ try {
     }
 
     // The needed charge already includes the time at a charger, so a car that charges can still be short.
-    var battAlertBool = !!tripWarning && tripWarning.isShort;
+    // A part of the plan cannot show the charge that the later trips need.
+    var battAlertBool = !isInterim && !!tripWarning && tripWarning.isShort;
     var battEmoji = "🔋";
     if (battAlertBool) battEmoji = "🪫";
     else if (isCurrentlyCharging) battEmoji = "🔌";
     
     var neededText = needed_pct > 100 ? "100+" : String(needed_pct);
-    var battText = battEmoji + " Current: " + batt_pct + "% Needed now: " + neededText + "%";
-    summary = [summary].concat(tripLines, [battText]).join("\n");
+    var battText = battEmoji + " Current: " + batt_pct + "%" + (isInterim ? "" : " Needed now: " + neededText + "%");
+    summary = [summary].concat(isInterim ? [] : tripLines, [battText]).join("\n");
 
     setLocal('ui_batt_current', String(batt_pct));
     setLocal('ui_batt_needed', neededText);
