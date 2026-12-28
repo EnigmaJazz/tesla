@@ -395,6 +395,12 @@ try {
         && (global('Car_Connected') || "").toLowerCase() !== "true"
         && (parseInt(master[0].departUnix, 10) || 0) <= nowSec + OPEN_ENDED_START_SECS;
 
+    // A planning pass is open and the itinerary holds its legs: more legs can follow.
+    const openPass = String(global('TDS_Open_Pass') || "").trim();
+    const isPartialPlan = /^\d+$/.test(openPass) && master.length > 0 && String(master[master.length - 1].passId) === openPass;
+    // The planning task asks for this pass only: the first legs can still wait for their chain.
+    const isEarlierPlan = !isPartialPlan && local('par1') === "during_pass";
+
     if (targetDrive) {
         var dTime    = parseInt(targetDrive.departUnix || targetDrive.time || 0);
         var title    = targetDrive.targetTitle || targetDrive.loc || "Destination";
@@ -419,6 +425,8 @@ try {
         var isLateReturn = timeToDepart < 0 && isOpenEndedLeg(targetDrive) && isLateDriveInCar(targetDrive);
         var isNavWindowOpen = manualTrip !== null || isLateReturn || (timeToDepart >= HVAC_OPEN_START_SECS && timeToDepart <= NAV_OPEN_END_SECS);
         
+        // The route is settled when a planned leg after it does not join it.
+        var isRouteSettled = !isPartialPlan || manualTrip !== null;
         var navPayloadStr = coords; 
         if (evalMode === "DRIVE" && driveIdx !== -1) {
             var multiCoords = [coords];
@@ -432,6 +440,7 @@ try {
 
             for (let j = driveIdx + 1; j < master.length; j++) {
                 let nextT = master[j];
+                isRouteSettled = true; // stays true only when this leg ends the chain
                 let nextDep = parseInt(nextT.departUnix || nextT.time || 0, 10);
 
                 if (!isFinite(nextDep) || !isFinite(lastArrive)) {
@@ -465,6 +474,7 @@ try {
                 if (nc === UNUSABLE_COORDS) break; // a coord-less stop cannot navigate
                 multiCoords.push(nc);
                 lastArrive = parseInt(nextT.arriveUnix || (nextDep + (nextT.durationSecs || DURATION_FALLBACK_SECS)));
+                isRouteSettled = !isPartialPlan;
             }
             // BOLT_REVERSED_STOPS: the Bolt nav plugin hands the stop list to
             // the car in reverse navigation order, so the sequential-stop
@@ -516,6 +526,13 @@ try {
                 if (!isSamePayload) grantNavPush = true;
             }
         }
+        if (isPartialPlan || isEarlierPlan) {
+            // A route that can still grow would reach the car twice, with its stops in the wrong order.
+            if (isEarlierPlan || !isRouteSettled) grantNavPush = false;
+            else if (evalMode === "DRIVE") setGlobal('TDS_Nav_Pass', openPass); // the planning task stops its checks
+            grantSchedulePush = false;
+            grantHvacPush = false;
+        }
 
         var lastCommittedGoogle = (global('Google_Last_Nav') || "").trim();
         if (lastCommittedGoogle.indexOf("%") === 0) lastCommittedGoogle = "";
@@ -561,7 +578,7 @@ try {
         // Cancelling a real scheduled departure requires a READABLE
         // generation: a transient read failure (masterReadable false) must
         // never look like an empty day and cancel the schedule.
-        if (masterReadable && lastSched > 0 && lastSched > nowSec) {
+        if (masterReadable && !isPartialPlan && !isEarlierPlan && lastSched > 0 && lastSched > nowSec) {
             cancelSchedule = "true";
         }
         
