@@ -314,6 +314,15 @@ function currentPassId() {
     const raw = String(local('tds_pass_id') || "").trim();
     return (raw === "" || raw.indexOf("%") === 0) ? null : raw;
 }
+// The time of an #open:HH:MM or #close:HH:MM tag on the day of the event, or null.
+function hourTagUnix(desc, tag, dayUnix) {
+    const m = new RegExp("#" + tag + ":(\\d{1,2}):?(\\d{2})", "i").exec(desc || "");
+    if (!m) return null;
+    const d = new Date(dayUnix * 1000);
+    d.setHours(parseInt(m[1], 10), parseInt(m[2], 10), 0, 0);
+    return Math.floor(d.getTime() / 1000);
+}
+
 // Without a pass id (a caller that does not stage one) every leg is kept.
 function keepCurrentPass(legs, passId) {
     return passId === null ? legs : legs.filter(leg => leg && leg.passId === passId);
@@ -497,11 +506,15 @@ function compileTypedRow(row) {
     pendingChain = keepCurrentPass(Array.isArray(pendingChain) ? pendingChain : [], passId);
 
     // INV-0.1: assign the explicit departure policy before storing the leg.
-    // Attached chains are always ASAP per spec §0.1; non-attached heads carry
-    // the typed row departurePolicy from the Sandbox (Phase 5 cutover — the
-    // legacy block_step19 local is retired).
+    // The typed row carries the departurePolicy from the Sandbox (Phase 5 cutover —
+    // the legacy block_step19 local is retired). An attached drop-in is JIT only
+    // when the chain starts at the base (spec §0.1).
     const rawPolicy = (row.departurePolicy || "ASAP").toString().toUpperCase().trim();
-    currentLeg.departurePolicy = (actionType === "EVENT" && isAttachedDropin) ? "ASAP" : (rawPolicy || "ASAP");
+    currentLeg.departurePolicy = rawPolicy || "ASAP";
+    if (isAttachedDropin) {
+        currentLeg.openUnix = hourTagUnix(targetDesc, "open", evStartSecs);
+        currentLeg.closeUnix = hourTagUnix(targetDesc, "close", evStartSecs);
+    }
 
     if (actionType === "EVENT" && isAttachedDropin) {
         pendingChain.push(currentLeg);
@@ -635,6 +648,7 @@ function compileTypedRow(row) {
             let nextLeg = pendingChain[i + 1];
 
             let arrTarget = nextLeg.depTarget - leg.dropinDur - leg.stopPadSecs;
+            if (leg.closeUnix) arrTarget = Math.min(arrTarget, leg.closeUnix - leg.dropinDur);
             leg.depTarget = arrTarget - leg.durationSecs;
         }
 
@@ -644,7 +658,14 @@ function compileTypedRow(row) {
         const leaveASAP = (headLeg.departurePolicy === "ASAP") || chainForcesASAP;
 
         let actualHeadDeparture;
-        if (!leavesDuringStay && (leaveASAP || headLeg.apiType === "ACTIVE_TRAVEL")) {
+        if (headLeg.isAttachedDropin && headLeg.departurePolicy === "JIT") {
+            // Drop-ins on the way from the base: leave in time for the event after them,
+            // with the real routes. The planner's time comes from estimates.
+            const isBeforeEvent = tailLeg.actionType === "EVENT" && !tailLeg.isAttachedDropin
+                && new Date(tailLeg.evStartSecs * 1000).toDateString() === new Date(firstLegUnix * 1000).toDateString();
+            const opens = headLeg.openUnix ? headLeg.openUnix - headLeg.durationSecs : 0;
+            actualHeadDeparture = Math.max(hardFloor, opens, isBeforeEvent ? headLeg.depTarget : firstLegUnix);
+        } else if (!leavesDuringStay && (leaveASAP || headLeg.apiType === "ACTIVE_TRAVEL")) {
             actualHeadDeparture = hardFloor;
         } else {
             actualHeadDeparture = Math.max(hardFloor, headLeg.depTarget);
@@ -785,7 +806,7 @@ function compileTypedRow(row) {
             }));
             continue;
         }
-        currentUnix = leg.actualArrival + (leg.dropinDur || 0) + leg.stopPadSecs;
+        currentUnix = Math.max(leg.actualArrival, leg.openUnix || 0) + (leg.dropinDur || 0) + leg.stopPadSecs;
 
         // Phase 6 (REQ-6STATE-1): departure records are trip-state-only.
         // OBSERVE_DEPARTURE (staged by the Sandbox base-leave caller) is the

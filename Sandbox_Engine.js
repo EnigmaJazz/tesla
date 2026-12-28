@@ -1526,6 +1526,7 @@ try {
             let closeUnix = CLOSE_UNSET_SENTINEL;
             let isAttachedDropin = false;
             let isNormalStrict = false;
+            let leavesForDropin = false; // from the base, a drop-in has its own departure time
             // A drop-in belongs to its own day. From an earlier day it is planned
             // like a trip from the base: just before the next event on its day.
             const isLaterDayDropin = ev.isDropin && evStart > state.time && localPlanningDay(state.time) !== evPlanningDay;
@@ -1569,7 +1570,9 @@ try {
                     if ((isPrevBase || isLaterDayDropin) && nextStrict) {
                         let nC = nextStrict.coords.split(",");
                         let eLocP = evCoords.split(",");
-                        let baseDriveSecs = Math.round(getDist(parseFloat(eLocP[0]), parseFloat(eLocP[1]), parseFloat(nC[0]), parseFloat(nC[1])) / getSpeed("DRIVE"));
+                        // A straight line is shorter than the road: use the known route when there is one.
+                        let baseDriveSecs = getCachedTime(evCoords, nextStrict.coords, "DRIVE", forceSeconds(nextStrict.start))
+                            || Math.round(getDist(parseFloat(eLocP[0]), parseFloat(eLocP[1]), parseFloat(nC[0]), parseFloat(nC[1])) / getSpeed("DRIVE"));
                         
                         let nArrMatch = (nextStrict.desc || "").match(/#arr:(\d+)/i);
                         let nArrBuf = nArrMatch ? (parseInt(nArrMatch[1], 10) * SECONDS_PER_MIN) : (defArrMins * SECONDS_PER_MIN);
@@ -1578,6 +1581,7 @@ try {
                         let strictAnchor = forceSeconds(nextStrict.start) - nArrBuf - baseDriveSecs - (ev.duration || 1800) - adHocObjDropin.secs - evDepBufSecs;
                         
                         evStartTarget = Math.min(strictAnchor, closeUnix - (ev.duration || 1800));
+                        leavesForDropin = simAtBase;
                         
                         if (evStartTarget < openUnix && hasExactOverride(evId, "ignoreParadox")) {
                             evStartTarget = openUnix; // the user accepted the wait
@@ -1593,6 +1597,9 @@ try {
                         }
                     } else {
                         evStartTarget = closeUnix - (ev.duration || 0) - evArrBufSecs;
+                        // Do not leave the base for a place that is still closed.
+                        const travelSecs = getCachedTime(state.loc, evCoords, "DRIVE", openUnix) || Math.round(distToEventDirect / getSpeed("DRIVE"));
+                        if (simAtBase && openUnix - travelSecs > state.time) { evStartTarget = openUnix; leavesForDropin = true; }
                     }
                     // On foot, wait for the calendar time, and not for the closing time
                     // or for an event on a later day.
@@ -2100,7 +2107,7 @@ try {
                 if (apiTimeType === "ACTIVE_TRAVEL" || activeInProgress || trueDepartureTime <= nowSec) return "ASAP";
                 if (leavesLaterDay) return "JIT";
                 if (!simAtBase) return "ASAP";
-                if (dropinStatusFlag === "attached_dropin") return "ASAP";
+                if (dropinStatusFlag === "attached_dropin") return leavesForDropin ? "JIT" : "ASAP";
                 if (currentLegStable === "false" || pitstopState === "forced") return "ASAP";
                 return "JIT";
             })();
