@@ -16,7 +16,7 @@ Copy the repo's production scripts to the device. Two trees:
 
 | Path (device) | Content |
 |---|---|
-| `Tasker/Tesla/Scripts/*.js` | All production scripts (Alpha, Cluster_Builder, Compiler, Sandbox_Engine, Finaliser, Geocode_Updater, Generation_Publisher, TDS_State_Command, Trip_State_Reducer, Override_Handler, Route_Cache_Manager, Gatekeeper, API_JSON_Build, API_Parser, Dispatcher, Dashboard, Appender, Override_Injector, Return_to_Base, Depart_Now, Unlock, Stop_Logger, TDS_Helper, Default) |
+| `Tasker/Tesla/Scripts/*.js` | All production scripts (Alpha, Cluster_Builder, Compiler, Sandbox_Engine, Finaliser, Geocode_Updater, Battery_Logger, Generation_Publisher, TDS_State_Command, Trip_State_Reducer, Override_Handler, Route_Cache_Manager, Gatekeeper, API_JSON_Build, API_Parser, Dispatcher, Dashboard, Appender, Override_Injector, Return_to_Base, Depart_Now, Unlock, Stop_Logger, TDS_Helper, Default) |
 | `Tasker/Tesla/TESLA_CONFIG.json` | Per-device setup constants (`dataRoot`). **Gitignored** — copy from the committed `TESLA_CONFIG.example.json`; scripts fall back to `Tasker/Tesla/Data/` when absent |
 | `Tasker/Tesla/Data/` | JSON data files (see §5 bootstrap) |
 
@@ -45,6 +45,8 @@ action — always reference the file so the checked-in code is what runs.
 **No answer from the car.** Tasker leaves the variable name (for example `%latitude,%longitude`) in place of a missing value. Do not store that in `%Car_Loc`, `%User_Loc` or `%Car_Battery`: keep the last known value. When the car's Bluetooth disconnects, store the phone location in `%Car_Loc`, or clear it when there is no fix. The car can be underground, where only the phone knows the position. Let the location and vehicle actions continue after an error.
 
 **Battery estimate.** `Dashboard.js` reads `%Car_Battery`, `%Car_Charge_Limit` (percent), `%Max_Range` and `%Home_Charge_Rate` (range units for each hour; default 25 miles or 40 km, a 7 kW charger). It goes through all car legs. A stay at a charger adds only the range that its length permits. A night away from a charger, or a stretch that the car cannot complete, gets its own lines in `%ui_sub` and `%ui_batt_alert`.
+
+**Battery measurement.** After each read of the car, run `Battery_Logger.js` in the same task, while the car values (`%usable_battery_level`, `%odometer`, `%outside_temp`, `%sentry_mode`, `%climate_on`, `%charging_state`, `%charge_energy_added`) exist. It adds no read of the car. When the car's Bluetooth stays disconnected, store the time in `%Car_Parked_At` (seconds). The script joins the readings into drives, waits and charges in `Data/TDS_Battery_Log.json`, keeps them for 120 days, and does not change the battery estimate. Once a week it writes `BATTERY_USE_REPORT` to the log: the use for each 100 distance units, and for each day parked with Sentry on and off. The log event `BATTERY_READING_MISSING` means that the car gave no battery level or no odometer.
 
 **Variable write-back.** Tasker imports every existing task variable into a script and exports it again when the script ends. A plain `setLocal()` on a variable that already exists can therefore be lost, and a top-level lower-case `var` replaces the task variable with the same name (for example a loop variable). In the planning loop this repeats one leg without end. Run each script through a wrapper that also updates the imported copy, or clear every output variable before the action. Numbered variables arrive as one array (`%par1` and `%par2` are `par[0]` and `par[1]`), so the wrapper must update the array item too. If it does not, every command that a script stages in `%par1` over a task parameter is lost: the log then shows `STALE_API_RESPONSE_DISCARDED` for each route and no `ROUTE_REQUEST_REGISTERED`. Use a direct `eval`: code from `new Function` cannot see `global()` and the other Tasker functions.
 
@@ -251,6 +253,7 @@ Create before first run:
 | `TDS_Route_Request_State.json` | `{}` | Route_Cache_Manager (REQUEST_STATE_*) |
 | `TDS_Base_Geocodes.txt` | `none` | Finaliser |
 | `Geocode_Cache.json` | `{}` | Geocode_Updater |
+| `TDS_Battery_Log.json` | do not create it | Battery_Logger |
 
 Never hand-edit these after first run — the single-writer contract applies.
 When in doubt, DELETE the file and let the owner recreate it.

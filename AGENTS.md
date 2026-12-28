@@ -63,6 +63,7 @@ commit.
 | `TDS_Overrides.json`, `TDS_Routine_Preferences.json` | Override Handler |
 | `TDS_Manual_Trips.json`, `TDS_Action_Sessions.json` | Manual Action Handler |
 | `TDS_Route_Cache.json`, `TDS_Order_Cache.json` | Route Cache Manager |
+| `TDS_Battery_Log.json` | Battery Logger |
 | `TDS_Reorder_Commands.json` | State Command enqueues; Generation Publisher drains and clears |
 
 Any other script that writes one of these is a bug.
@@ -103,6 +104,9 @@ Any other script that writes one of these is a bug.
 - `Stop_Logger.js` — submits stable stop-completion commands.
 - `Log_Export.js` — sole writer of `Share/Sync_Log.txt`, the only log that leaves
   the phone. Copies named values only; never places, titles, ids, dates or trip times.
+- `Battery_Logger.js` — sole writer of `TDS_Battery_Log.json`. Measures battery use from the
+  car values that a sync already read. Changes no plan or estimate. The file stays on the phone;
+  only a weekly report of rates and counts goes to the log.
 - `TDS_Helper.js` — read-only during migration. No generic setter.
 
 ## Logging expectations

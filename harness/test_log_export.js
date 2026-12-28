@@ -39,6 +39,8 @@ assert.deepEqual([rows[2].trip, rows[4].trip, rows[5].trip], ['trip1', 'trip1', 
 assert.equal(rows[3].sec, 7, 'a time in milliseconds');
 assert.equal(rows[5].reason, 'Unexpected token S');
 assert.equal(rows[7].rows, 2);
+assert.deepEqual(JSON.parse(exportLog(JSON.stringify(e(0, 'BATTERY_USE_REPORT', { drives: 12, drivePctPer100: 36.5, distance: 412, from: '52.1,-2.2' })))),
+  { sec: 0, component: 'Compiler', severity: 'info', code: 'BATTERY_USE_REPORT', drives: 12, drivePctPer100: 36.5 }, 'rates only');
 assert.equal(exportLog(''), undefined, 'an empty log keeps the last export');
 if (process.argv[2]) console.log(exportLog(fs.readFileSync(process.argv[2], 'utf8')));
 console.log('PASS: the exported log holds no private values');

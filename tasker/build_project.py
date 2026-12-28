@@ -529,7 +529,8 @@ def build(p):
         # The car forgets a route after it is parked, so the next drive can need the same route again.
         # A short Bluetooth interruption during a drive must not send it again.
         p.take("47", 0, 30),
-        clear("%Tesla_Last_Nav", cond=("%PACTIVE", NOT_MATCH, "*,TDS_BT_Connect,*"))])
+        clear("%Tesla_Last_Nav", cond=("%PACTIVE", NOT_MATCH, "*,TDS_BT_Connect,*")),
+        setv("%Car_Parked_At", "%TIMES", cond=("%PACTIVE", NOT_MATCH, "*,TDS_BT_Connect,*"))])
 
     # Planning -----------------------------------------------------------
     p.write("56", [
@@ -558,6 +559,7 @@ def build(p):
         p.take("51", 3, 366, go_on=True),  # there can be no location fix underground
         jslet(STOP_BASE),  # replaces actions 4 to 7, which never removed the temporary base
         jslet(SYNC_DATA),  # replaces actions 8, 10 and 11, which stored a missing value as its variable name
+        script("Battery_Logger.js"),  # needs the car values that this task just read
         *p.span("51", 9, 9),
         *p.span("51", 12, 14),
         clear("%par1"), clear("%par2"),

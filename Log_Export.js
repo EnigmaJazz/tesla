@@ -15,7 +15,10 @@ if (DATA_ROOT.charAt(DATA_ROOT.length - 1) !== "/") { DATA_ROOT += "/"; }
 
 const LOG_EXPORT_FILE = "Tasker/Tesla/Share/Sync_Log.txt"; // the only folder that is shared
 const LOG_EXPORT_NUMBERS = ["index", "count", "totalSeen", "applied", "rejected", "skipped", "rows", "skipIdxUntil", "compiledRows",
-    "syncIntervalMins", "withheldSeconds", "skipIdx", "oldItinLength", "retired", "kept", "waypointCount", "eof"];
+    "syncIntervalMins", "withheldSeconds", "skipIdx", "oldItinLength", "retired", "kept", "waypointCount", "eof",
+    // The weekly battery report: rates and totals, not single trips.
+    "drives", "drivePctPer100", "presentPctPer100", "sentryOnDays", "sentryOnPctPerDay", "sentryOnReadsPerDay",
+    "sentryOffDays", "sentryOffPctPerDay", "sentryOffReadsPerDay"];
 const LOG_EXPORT_NAMES = ["command", "apiType", "mode", "rowType", "departurePolicy"]; // fixed names in capitals
 const LOG_EXPORT_TEXTS = ["reason", "message"]; // written by the scripts or the JavaScript engine
 const LOG_EXPORT_MS_FLOOR = 100000000000; // a larger timestamp is in milliseconds
