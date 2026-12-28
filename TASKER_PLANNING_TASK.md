@@ -81,7 +81,8 @@ For each group of consecutive dropin events (events flagged dropin via
    consecutive dropins (destination = the next non-dropin event, or the base
    `BASE` for the EOD tail); stages `%par1` = the cluster JSON for
    `%cluster_idx` (1-based), `%cluster_count`, `%cluster_eof` (`true` when the
-   index is exhausted). Dropins with `"0,0"` coords are skipped and logged
+   index is exhausted). Dropins with `"0,0"` coords, and groups with only one
+   usable dropin (no order to optimize), are skipped and logged
    (`CLUSTER_SKIPPED`).
 
    Cluster shape: `{origin, destination: {id, coords}, waypoints: [{id, coords,

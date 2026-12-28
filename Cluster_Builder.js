@@ -15,6 +15,7 @@
 const BASE_DEST_ID = "BASE";
 // Sentinel for "no usable coordinates" — matches the repo's no-magic-values convention.
 const UNUSABLE_COORDS = "0,0";
+const MIN_CLUSTER_WAYPOINTS = 2; // fewer stops have no order to optimize
 
 try {
 
@@ -224,6 +225,13 @@ try {
         index: clusterLogIndex,
         reason: "no_waypoint_coords"
       });
+      continue;
+    }
+
+    // One stop has only one possible order. A route request and a reorder command
+    // for it change nothing and make each sync longer.
+    if (group.waypoints.length < MIN_CLUSTER_WAYPOINTS) {
+      flashLog("info", "CLUSTER_SKIPPED", { index: clusterLogIndex, reason: "single_waypoint" });
       continue;
     }
 

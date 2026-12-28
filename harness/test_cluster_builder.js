@@ -34,6 +34,8 @@ const mainA = ev('main_a_kx8f00', 'Work', aCoords);
 const mainB = ev('main_b_lx8g01', 'Gym', bCoords);
 const dropin1 = ev('drop1_m5xg00', 'Shop', d1Coords, { isDropin: true, desc: '#dropin' });
 const dropin2 = ev('drop2_n6yh11', 'Bank', d2Coords, { isDropin: true, desc: '#dropin' });
+const dropin3 = ev('drop3_o7zi22', 'Post', '51.93,-2.03', { isDropin: true, desc: '#dropin' });
+const dropin4 = ev('drop4_p8aj33', 'Tip', '51.97,-2.01', { isDropin: true, desc: '#dropin' });
 
 let failures = 0;
 function fail(msg) { failures += 1; console.log('FAIL: cluster-builder — ' + msg); }
@@ -96,7 +98,7 @@ try {
 
 // SCN-4: tail group with empty raw_base_data -> Home_Coords global fallback.
 try {
-  const store = make([mainA, dropin1], { raw_base_data: '' });
+  const store = make([mainA, dropin1, dropin2], { raw_base_data: '' });
   const c = parsedCluster(store);
   assert.strictEqual(c.destination.id, 'BASE', 'fallback destination id must be BASE');
   assert.strictEqual(c.destination.coords, homeCoords, 'fallback coords must come from Home_Coords');
@@ -104,19 +106,19 @@ try {
 
 // SCN-5: two separate groups; index selection and eof.
 try {
-  const store = make([dropin1, mainA, dropin2, mainB]);
+  const store = make([dropin1, dropin3, mainA, dropin2, dropin4, mainB]);
   assert.strictEqual(store.locals['cluster_count'], '2', 'two groups must count 2');
   const c1 = parsedCluster(store);
   assert.strictEqual(c1.origin, homeCoords, 'head-group origin must be the base coords (no preceding anchor)');
   assert.strictEqual(c1.destination.id, 'main_a_kx8f00', 'first cluster destination is main A');
 
-  const store2 = make([dropin1, mainA, dropin2, mainB], { cluster_idx: '2' });
+  const store2 = make([dropin1, dropin3, mainA, dropin2, dropin4, mainB], { cluster_idx: '2' });
   const c2 = parsedCluster(store2);
   assert.strictEqual(c2.origin, aCoords, 'second-group origin must be the preceding anchor (main A)');
   assert.strictEqual(c2.destination.id, 'main_b_lx8g01', 'second cluster destination is main B');
   assert.strictEqual(store2.locals['cluster_eof'], 'false', 'idx 2 of 2 must not be eof');
 
-  const store3 = make([dropin1, mainA, dropin2, mainB], { cluster_idx: '3' });
+  const store3 = make([dropin1, dropin3, mainA, dropin2, dropin4, mainB], { cluster_idx: '3' });
   assert.strictEqual(store3.locals['par1'], '', 'idx beyond count must stage empty par1');
   assert.strictEqual(store3.locals['cluster_eof'], 'true', 'idx beyond count must be eof');
 } catch (e) { fail('multi-group selection: ' + e.message); }
@@ -143,13 +145,13 @@ try {
   assert(ids.indexOf('drop1_m5xg00') !== -1 && ids.indexOf('drop2_n6yh11') !== -1, 'per-event skip must name both dropins');
 } catch (e) { fail('all-unusable waypoints: ' + e.message); }
 
-// SCN-7b: one usable + one unusable -> cluster built with only the usable waypoint.
+// SCN-7b: two usable + one unusable -> cluster built with only the usable waypoints.
 try {
   const badD1 = Object.assign({}, dropin1, { coords: '0,0' });
-  const store = make([mainA, badD1, dropin2, mainB]);
-  assert.strictEqual(store.locals['cluster_count'], '1', 'group with one usable waypoint must build');
+  const store = make([mainA, badD1, dropin2, dropin3, mainB]);
+  assert.strictEqual(store.locals['cluster_count'], '1', 'group with two usable waypoints must build');
   const c = parsedCluster(store);
-  assert.strictEqual(c.waypoints.length, 1, 'only the usable waypoint remains');
+  assert.strictEqual(c.waypoints.length, 2, 'only the usable waypoints remain');
   assert.strictEqual(c.waypoints[0].id, 'drop2_n6yh11', 'usable waypoint id');
   assert(hasCode(store, 'CLUSTER_SKIPPED'), 'per-event skip must be logged');
 } catch (e) { fail('mixed usable waypoints: ' + e.message); }
@@ -193,7 +195,7 @@ try {
 
 // SCN-9: missing %cluster_idx -> stages the first cluster.
 try {
-  const store = make([dropin1, mainA, dropin2, mainB]);
+  const store = make([dropin1, dropin3, mainA, dropin2, dropin4, mainB]);
   const c = parsedCluster(store);
   assert(c && c.destination.id === 'main_a_kx8f00', 'missing idx must stage the first cluster');
 } catch (e) { fail('missing cluster_idx: ' + e.message); }
@@ -204,20 +206,22 @@ try {
 try {
   const nov14Late = ev('drop1_m5xg00', 'Shop', d1Coords, { isDropin: true, desc: '#dropin', start: 1700006100 });
   const nov15Early = ev('drop2_n6yh11', 'Bank', d2Coords, { isDropin: true, desc: '#dropin', start: 1700006700 });
+  const nov14Pair = ev('drop3_o7zi22', 'Post', d2Coords, { isDropin: true, desc: '#dropin', start: 1700006200 });
+  const nov15Pair = ev('drop4_p8aj33', 'Tip', d1Coords, { isDropin: true, desc: '#dropin', start: 1700006800 });
   const nov15Main = ev('main_b_lx8g01', 'Gym', bCoords, { start: 1700010000 });
-  const store = make([mainA, nov14Late, nov15Early, nov15Main]);
+  const store = make([mainA, nov14Late, nov14Pair, nov15Early, nov15Pair, nov15Main]);
   assert.strictEqual(store.locals['cluster_count'], '2', 'cross-midnight dropins must produce two clusters');
   assert(hasCode(store, 'CLUSTER_SPLIT_DAY_BOUNDARY'), 'the day-boundary split must be logged');
 
   const c1 = parsedCluster(store);
   assert.strictEqual(c1.destination.id, 'BASE', 'prior-day cluster must terminate at BASE');
-  assert.strictEqual(c1.waypoints.length, 1, 'first cluster carries only the prior-day dropin');
+  assert.strictEqual(c1.waypoints.length, 2, 'first cluster carries only the prior-day dropins');
   assert.strictEqual(c1.waypoints[0].id, 'drop1_m5xg00', 'first cluster waypoint id');
 
-  const store2 = make([mainA, nov14Late, nov15Early, nov15Main], { cluster_idx: '2' });
+  const store2 = make([mainA, nov14Late, nov14Pair, nov15Early, nov15Pair, nov15Main], { cluster_idx: '2' });
   const c2 = parsedCluster(store2);
   assert.strictEqual(c2.destination.id, 'main_b_lx8g01', 'next-day cluster destination is the next-day anchor');
-  assert.strictEqual(c2.waypoints.length, 1, 'second cluster carries only the next-day dropin');
+  assert.strictEqual(c2.waypoints.length, 2, 'second cluster carries only the next-day dropins');
   assert.strictEqual(c2.waypoints[0].id, 'drop2_n6yh11', 'second cluster waypoint id');
 } catch (e) { fail('cross-midnight split: ' + e.message); }
 
@@ -231,6 +235,17 @@ try {
   assert.strictEqual(c.waypoints.length, 2, 'same-day control keeps both waypoints');
   assert(!hasCode(store, 'CLUSTER_SPLIT_DAY_BOUNDARY'), 'same-day grouping must not log a day-boundary split');
 } catch (e) { fail('same-day control: ' + e.message); }
+
+// SCN-18: one stop has no order to optimize -> no cluster, no route request.
+try {
+  const store = make([dropin1, mainA, dropin2, dropin3, mainB]);
+  assert.strictEqual(store.locals['cluster_count'], '1', 'only the group with two dropins is a cluster');
+  assert.deepEqual(parsedCluster(store).waypoints.map(function (w) { return w.id; }), ['drop2_n6yh11', 'drop3_o7zi22']);
+  const alone = make([mainA, dropin1, mainB]);
+  assert.strictEqual(alone.locals['cluster_eof'], 'true', 'a single dropin ends the cluster loop at once');
+  assert.strictEqual(alone.locals['par1'], '', 'a single dropin stages nothing');
+  assert(logs(alone).some(function (l) { return l.code === 'CLUSTER_SKIPPED' && l.details.reason === 'single_waypoint'; }), 'the skip is logged');
+} catch (e) { fail('single waypoint: ' + e.message); }
 
 if (failures > 0) { console.log('FAIL: cluster-builder — ' + failures + ' group(s) failed'); process.exit(1); }
 console.log('PASS: cluster-builder — grouping, BASE tail, forced order, multi-group eof, waypoint skips, fault handling, day-boundary splits');
