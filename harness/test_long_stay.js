@@ -54,6 +54,10 @@ const tests = {
     const home = compile(OUT, { rowType: 'EOD_RETURN', title: 'Home', coords: HOME, evId: 'EOD_FINAL_' + OUT.id, pitstopState: 'end_of_day', apiTimeUnix: at(17, 5), departTime: at(18, 5) }, null, true);
     assert.equal(home.departUnix, at(17, 5));
   },
+  'a pitstop that is the first leg waits for the end of the event': () => {
+    const home = compile(OUT, { rowType: 'PITSTOP', title: 'Home', coords: HOME, evId: 'PIT_' + LATE.id, pitstopState: 'forced', apiTimeUnix: at(13, 5), departTime: at(13, 15) }, null, true);
+    assert.equal(home.departUnix, at(13, 5));
+  },
   'a first leg on a later day leaves when the stay ends, not today': () => {
     const day = 86400;
     const s = run('Compiler.js', [OUT, LATE], [], { tds_pass_id: 'p1', virtual_time: String(at(17, 5)), virtual_loc: OFFICE, api_duration_secs: '600', api_distance_miles: '3',

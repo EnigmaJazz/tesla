@@ -88,6 +88,20 @@ const tests = {
     const r = rows([DINNER], { now: at(25, 13), loc: AWAY, car: AWAY, paired: 'true' });
     assert.equal(r[0].rowType, 'PITSTOP');
   },
+  'at an event with another event later today, the break at home is not the end of the day': () => {
+    const visit = { id: 'v1_' + at(25, 9).toString(36), title: 'Visit', desc: '', start: at(25, 9), end: at(25, 11), loc: 'far', coords: AWAY };
+    const evening = { id: 'e1_' + at(25, 21).toString(36), title: 'Evening', desc: '', start: at(25, 21), end: at(25, 22), loc: 'office', coords: OFFICE };
+    const r = rows([visit, evening], { now: at(25, 10) });
+    const home = r.find((x) => x.coords === HOME);
+    assert.equal(home.rowType, 'PITSTOP');
+    assert.equal(home.pitstopState, 'forced');
+    assert(home.apiTimeUnix >= at(25, 11), 'leaves when the visit ends');
+  },
+  'a return after midnight is the end of the day': () => {
+    const morning = { id: 'm1_' + at(26, 11).toString(36), title: 'Morning', desc: '', start: at(26, 11), end: at(26, 12), loc: 'office', coords: OFFICE };
+    const r = rows([morning], { now: at(26, 1), paired: 'true' });
+    assert.equal(r[0].rowType, 'EOD_RETURN');
+  },
   'an unplanned trip returns home before work next week': () => assertHome(rows([WORK], {})),
   'a logged stop returns home when the stop ends': () => assertHome(rows([WORK], { bases: STOP }), at(25, 17)),
   'a skipped pitstop does not cancel the overnight return': () => assertHome(rows([WORK], { overrides: { Skipped_Pitstops: workId } })),

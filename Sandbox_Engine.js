@@ -40,6 +40,7 @@ const ARRIVAL_SKIP_WINDOW_SECS = 10800;   // arrival-skip relevance window (3h)
 const LONG_GAP_SECS = 10800;              // pitstop long-gap threshold (3h)
 const PITSTOP_BUFFER_SECS = 1800;         // pitstop stay/detour buffer (30m)
 const OVERNIGHT_STAY_SECS = 18000;        // overnight stay threshold (5h)
+const NIGHT_END_HOUR = 5;                 // a stay that starts before 05:00 is still the night
 const SIM_MIN_ADVANCE_SECS = 120;         // simulation floor (now + 2m)
 const EARLY_EOD_EVAL_WINDOW_SECS = 14400; // early-EOD evalStart window (4h)
 const CLOSE_UNSET_SENTINEL = 2000000000;  // no-close sentinel (year 2033)
@@ -1732,7 +1733,10 @@ try {
                         stayDuration = simDep - baseArrivalUnix;
                     }
 
-                    let isOvernight = (stayDuration >= OVERNIGHT_STAY_SECS); 
+                    // A long break in the day is a pitstop: the day ends only when the
+                    // stay includes a night.
+                    let isOvernight = stayDuration >= OVERNIGHT_STAY_SECS
+                        && (localPlanningDay(simArr) !== localPlanningDay(simDep) || new Date(simArr * 1000).getHours() < NIGHT_END_HOUR);
 
                     let stopType     = isOvernight ? "EOD_RETURN" : "PITSTOP";
                     let stopIdPrefix = isOvernight ? "EOD_" : "PIT_";

@@ -588,7 +588,7 @@ function compileTypedRow(row) {
         // departure time is the only record of that end.
         const returnLeg = pendingChain[pendingChain.length - 1];
         const lastKept = itinerary[itinerary.length - 1];
-        if (returnLeg.pitstopState === "end_of_day" && returnLeg.apiType === "DEPART"
+        if ((returnLeg.pitstopState === "end_of_day" || returnLeg.actionType === "PITSTOP") && returnLeg.apiType === "DEPART"
             && (!lastKept || lastKept.pitstopState === "forced" || lastKept.pitstopState === "handled")) {
             hardFloor = Math.max(hardFloor, parseInt(returnLeg.apiUnix, 10) || 0);
         }
