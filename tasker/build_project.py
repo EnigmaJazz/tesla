@@ -504,11 +504,29 @@ setLocal('has_target', stops.length > 0 ? 'true' : 'false');
 MENU_CHOICE = "var ACTIONS = {\n%s\n};\nsetLocal('command_text', ACTIONS[(local('ld_selected') || '').trim()] || '');"
 
 
+# Android takes the sound from the notification category, and AutoNotification gives a new category the
+# importance that matches the priority. PRIORITY_LOW gives a category without sound, vibration or pop-up.
+PRIORITY_LOW = "-1"
+DASHBOARD_CHANNEL = ("tesla_dashboard", "Tesla dashboard")
+NOTICE_CHANNEL = ("tesla_notices", "Tesla notices")
+
+
+def quiet(action, channel):
+    """Show an AutoNotification without sound, in its own category."""
+    values = next(action.iter("Vals"))
+    values.find("NotificationChannelId").text, values.find("NotificationChannelName").text = channel
+    priority = values.find("config_notification_priority")
+    blurb = values.find("com.twofortyfouram.locale.intent.extra.BLURB")
+    blurb.text = blurb.text.replace("Priority: " + priority.text, "Priority: " + PRIORITY_LOW)
+    priority.text = PRIORITY_LOW
+    return action
+
+
 # --- wiring -----------------------------------------------------------------
 
 def build(p):
     p.add_task(APPLY_ID, APPLY, like="12")
-    proposal = p.take("17", 2, 166160670)  # keeps its "%propose_default is set" condition
+    proposal = quiet(p.take("17", 2, 166160670), NOTICE_CHANNEL)  # keeps its "%propose_default is set" condition
     p.write(APPLY_ID, [
         jslet(CLASSIFY, label="CLASSIFY"),
         ret("NONE", cond=("%cmd_route", MATCH, "none")),
@@ -637,8 +655,8 @@ def build(p):
         if_(("%notif_count", "7", "0")),
         for_("%n", "1:%notif_count"),
         jslet(PICK_NOTIFICATION),
-        p.take("54", 7, 166160670, sub={"%notif_item1": "%notif_title", "%notif_item2": "%notif_text",
-                                        "%notif_item3": "%notif_action", "%notif_item4": "%notif_id"}),
+        quiet(p.take("54", 7, 166160670, sub={"%notif_item1": "%notif_title", "%notif_item2": "%notif_text",
+                                              "%notif_item3": "%notif_action", "%notif_item4": "%notif_id"}), NOTICE_CHANNEL),
         endfor(),
         endif(),
         jslet(NEXT_ROW, label="NEXT_ROW"),
@@ -686,7 +704,9 @@ def build(p):
         *p.span("60", 0, 1),
         p.take("60", 2, 166160670, sub={
             "You have %ui_batt_current%, but need %ui_batt_needed% for today's trips.": "%ui_batt_alert"}),
-        *p.span("60", 3, len(p.src["60"]) - 1),
+        *p.span("60", 3, 4),
+        # Each sync shows this again. Only the charge warning above and the questions of the planner make a sound.
+        *[quiet(p.take("60", i, 166160670), DASHBOARD_CHANNEL) for i in range(5, len(p.src["60"]))],
     ])
 
     # Menus --------------------------------------------------------------
