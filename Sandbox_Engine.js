@@ -211,6 +211,19 @@ function hasExactPref(seriesId, routeSig, modifier) {
     return Object.prototype.hasOwnProperty.call(defaults, modifier) && defaults[modifier] === true;
 }
 
+// True when the series has the default "shifted" for a route to this place, and no
+// route to it has the default "fixed".
+function hasShiftedDefaultTo(evId, destCoords) {
+    const parsed = parseOccurrenceId(evId, "Sandbox");
+    const map = (PREFS && PREFS.seriesPreferences) || {};
+    if (!parsed.ok || !Object.prototype.hasOwnProperty.call(map, parsed.coreId)) return false;
+    const routes = map[parsed.coreId] || {};
+    const hasDefault = function (modifier) {
+        return Object.keys(routes).some(function (sig) { return sig.split("^")[1] === destCoords && hasExactPref(parsed.coreId, sig, modifier); });
+    };
+    return hasDefault("IGNORELATENESS~shifted") && !hasDefault("IGNORELATENESS~fixed");
+}
+
 let trimmedEventsRaw = getOvr('Trimmed_Events');
 let skippedEvents = getOvr('Skipped_Events'); 
 
@@ -1618,7 +1631,11 @@ try {
             // An accepted late start moves the end of the event, counted from the arrival.
             // While the user is still there, the event is over only at that later end.
             const acceptedLateness = csvHasOccurrence(ignoredLateness, evId) || hasExactOverride(evId, "ignoreLateness");
-            const endShifts = acceptedLateness && getLatenessMode(evId, ignoredLateness) !== "fixed";
+            // A default from the history is known by its route. At the event the origin is no longer
+            // known, so the recorded arrival and the default for this destination decide.
+            const learnedShift = !acceptedLateness && typeof sbArrivals[evId] === "number"
+                && distToEventDirect < ARRIVAL_SKIP_RADIUS_M && hasShiftedDefaultTo(evId, evCoords);
+            const endShifts = learnedShift || (acceptedLateness && getLatenessMode(evId, ignoredLateness) !== "fixed");
             const shiftedEndFrom = function (arrivedUnix) { return Math.max(arrivedUnix, evStartTarget) + evArrBufSecs + (evEnd - evStart); };
             if (endShifts && !ev.isDropin && sbArrivals[evId] < evEnd && distToEventDirect < ARRIVAL_SKIP_RADIUS_M) {
                 evDeadline = Math.max(evDeadline, shiftedEndFrom(sbArrivals[evId]));

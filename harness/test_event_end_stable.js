@@ -14,7 +14,7 @@ const at = (h, m) => Date.UTC(2026, 11, 26, h, m || 0) / 1000;
 const id = 'd_' + at(13).toString(36);
 const event = { id, title: 'Party', desc: '', start: at(13), end: at(15), loc: 'venue', coords: VENUE };
 
-function plan(now, arrival, mode, loc) {
+function plan(now, arrival, mode, loc, defaults) {
   const here = loc || VENUE;
   const files = {
     [DATA + 'TDS_Run_Manifest.json']: JSON.stringify({ schemaVersion: 2, state: 'committed', activeGeneration: GEN, eventsPath: DATA + 'e.json', masterPath: DATA + 'e.json', itineraryPath: DATA + 'i.json' }),
@@ -22,6 +22,7 @@ function plan(now, arrival, mode, loc) {
     [DATA + 'TDS_Trip_State.json']: JSON.stringify({ schemaVersion: 1, revision: 0, trips: arrival === null ? {} : { [id]: { tripId: id, lifecycleState: 'COMPLETED', observedArrivalUnix: arrival } }, stops: {}, manualSessions: {} })
   };
   if (mode) files[DATA + 'TDS_Overrides.json'] = JSON.stringify({ schemaVersion: 1, eventOverrides: { [id]: { ignoreLateness: true, latenessMode: mode } } });
+  if (defaults) files[DATA + 'TDS_Routine_Preferences.json'] = JSON.stringify({ schemaVersion: 2, seriesPreferences: { d: defaults } });
   const p = path.resolve(__dirname, '..', 'Sandbox_Engine.js');
   const { sandbox, store } = createSandbox({ files, serialMode: true, nowMs: now * 1000,
     locals: { idx: '1', virtual_loc: here, vcar_loc: here, virtual_time: String(now), tds_pass_id: 'p1' },
@@ -31,8 +32,8 @@ function plan(now, arrival, mode, loc) {
   assert(!store.runError, JSON.stringify(store.runError));
   return JSON.parse(store.locals.block_queue).rows;
 }
-function leaveAt(now, arrival, mode, loc) {
-  const home = plan(now, arrival, mode, loc).find((r) => r.rowType === 'EOD_RETURN');
+function leaveAt(now, arrival, mode, loc, defaults) {
+  const home = plan(now, arrival, mode, loc, defaults).find((r) => r.rowType === 'EOD_RETURN');
   assert(home, 'the trip home is in the plan');
   return home.apiTimeUnix;
 }
@@ -58,5 +59,17 @@ for (const [arrival, loc, why] of [[at(13, 20), AWAY, 'the user left'], [null, V
   const rows = plan(at(15, 10), arrival, 'shifted', loc);
   assert(!rows.some((r) => r.evId === id), 'not sent back: ' + why);
   assert(!rows.some((r) => r.apiTimeUnix > at(15, 10) + BUFFER), 'no later end: ' + why);
+}
+// A default from the history gives the same later end. The origin of the trip is not known at the event.
+const route = (from, to, kind) => ({ [from + '^' + to]: { defaults: { ['IGNORELATENESS~' + kind]: true } } });
+const LEARNED = route('51.9,-2.1', VENUE, 'shifted');
+for (const now of [at(13, 50), at(15, 10)]) {
+  assert.equal(leaveAt(now, at(13, 20), undefined, VENUE, LEARNED), at(15, 20) + 2 * BUFFER, 'learned later end');
+}
+assert.equal(leaveAt(at(14, 30), at(12, 50), undefined, VENUE, LEARNED), at(15) + BUFFER, 'learned, but on time');
+for (const [mode, defaults, why] of [['fixed', LEARNED, 'the choice for this event has priority'],
+  [undefined, route('51.9,-2.1', AWAY, 'shifted'), 'default for a different place'],
+  [undefined, Object.assign({}, LEARNED, route('51.8,-2.1', VENUE, 'fixed')), 'the defaults disagree']]) {
+  assert.ok(leaveAt(at(15, 10), at(13, 20), mode, VENUE, defaults) <= at(15, 10) + BUFFER, why);
 }
 console.log('PASS: event end is stable');
