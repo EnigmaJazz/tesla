@@ -260,6 +260,18 @@ When in doubt, DELETE the file and let the owner recreate it.
 
 ---
 
+## 5a. Separate parking place
+
+Put `#park:<place>` in the description of a calendar event or a stay, for example
+`#park:DY7 6HL`. The place is a postcode, an address or a name, on one line.
+
+- The car drives to the parking place. A second leg goes from there to the event.
+- Each return to a stay uses its parking place. A charger of the stay is at the parking place.
+- If Google does not find the place, the plan goes to the event, and the log shows
+  `PARKING_PLACE_UNRESOLVED`.
+
+---
+
 ## 6. Triggers / profiles (device-specific)
 
 The scheduler has no built-in clock; Tasker profiles drive passes:

@@ -64,6 +64,7 @@ Bootstrap the data files per TASKER_SETUP.md §5 before the first run.
    (commits the normalized key into `Geocode_Cache.json`; a corrupt cache
    ABORTS without writing). Only locations already in the cache resolve to
    coords — events without coords are dropped from routing until geocoded.
+   The place in a `#park:<place>` tag is in the same list.
 
 ### Step B — Dropin cluster task (identify dropin order)
 
