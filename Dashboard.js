@@ -127,7 +127,10 @@ try {
             if (legDayStr !== day1Str) {
                 if (!day2Str) day2Str = legDayStr;
                 if (legDayStr === day2Str) {
-                    if (mode !== "EOD_RETURN" && pitState !== "end_of_day" && pitState !== "handled" && pitState !== "forced") {
+                    // A drive to a parking place belongs to the trip after it.
+                    if (/^PRK_/.test(leg.targetEventId || "")) {
+                        if (!isAfter5PM && day2Count > 0) continue;
+                    } else if (mode !== "EOD_RETURN" && pitState !== "end_of_day" && pitState !== "handled" && pitState !== "forced") {
                         day2Count++;
                     }
                     if (!isAfter5PM && day2Count > 1) continue; 
@@ -242,7 +245,8 @@ try {
             if (arrMatch) reqBuf = parseInt(arrMatch[1], 10);
 
             var lateStr = "";
-            if (!isEOD && !isDropin) {
+            // The way to the car or to a parking place has no arrival time of its own.
+            if (!isEOD && !isDropin && !/^(PRK|REC)_/.test(leg.targetEventId || "")) {
                 if (lateness > 0) lateStr = " (⚠️Late " + lateness + "m)";
                 else if (buffer >= 0 && buffer < reqBuf) lateStr = " (⚠️Buf " + buffer + "m)";
             }
@@ -285,6 +289,10 @@ try {
     // ==========================================
     // SECTION 2: STATIONARY SENTRY PHYSICS ENGINE
     // ==========================================
+    function isNearPlace(coordArr, placeStr, limit) {
+        var p = (placeStr || "").split(",");
+        return p.length === 2 && getDist(parseFloat(coordArr[0]), parseFloat(coordArr[1]), parseFloat(p[0]), parseFloat(p[1])) < limit;
+    }
     function isSafeHaven(testCoordsStr, timeSecs) {
         if (!testCoordsStr || testCoordsStr === "0,0") return false;
         var c = testCoordsStr.split(",");
@@ -297,8 +305,7 @@ try {
                 // [SURGICAL UPGRADE: Sentry Mode Millisecond Fix]
                 // bp is already in seconds. Do not multiply timeSecs by 1000 here.
                 if (timeSecs >= parseFloat(bp[0]) && timeSecs <= parseFloat(bp[1])) {
-                    var bc = (bp[2] || "0,0").split(",");
-                    var isBaseMatch = getDist(parseFloat(c[0]), parseFloat(c[1]), parseFloat(bc[0]), parseFloat(bc[1])) < 150;
+                    var isBaseMatch = isNearPlace(c, bp[2], 150) || isNearPlace(c, bp[7], 150); // the stay or its parking place
                     var hasCharger = bp[3] === "true" || /(#charge|charging)/i.test((bp[4] || "") + " " + (bp[5] || ""));
                     if (isBaseMatch && hasCharger) return true;
                 }
@@ -425,12 +432,13 @@ try {
 
     var targetBaseCoords = hArr; 
     var targetBaseLabel = "Home";
+    var targetBasePark = "";
     if (baseData !== "none" && baseData.length > 3) { 
         var bases = baseData.split("|"); 
         for (var j = 0; j < bases.length; j++) { 
             if (!bases[j]) continue; var bParts = bases[j].split("~"); 
             if (now_sec >= parseFloat(bParts[0]) && now_sec <= parseFloat(bParts[1])) { 
-                targetBaseCoords = bParts[2].split(","); targetBaseLabel = bParts[4] || "Base"; break; 
+                targetBaseCoords = bParts[2].split(","); targetBaseLabel = bParts[4] || "Base"; targetBasePark = bParts[7] || ""; break; 
             } 
         } 
     } 
@@ -463,7 +471,7 @@ try {
             if (timeToDep < 1800) {
                 bLabels.push("⏳ Delay..."); bActions.push("TDS_Delay");
             }
-            if (withCar && nextMode !== "DRIVE" && bLabels.length < 3) {
+            if (withCar && nextMode !== "DRIVE" && !nTrip.carParked && bLabels.length < 3) {
                 bLabels.push("🚗 Drive Instead"); bActions.push("TDS_Drive");
             }
             if (nextMode === "DRIVE" && nextPitState === "possible" && bLabels.length < 3) {
@@ -493,14 +501,14 @@ try {
         var alreadyRoutingBase = false;
         if (total_legs > 0) {
              let ntC = (master[0].targetCoords || master[0].coords || "0,0").split(",");
-             if (ntC.length === 2 && getDist(parseFloat(ntC[0]), parseFloat(ntC[1]), parseFloat(targetBaseCoords[0]), parseFloat(targetBaseCoords[1])) < 200) {
+             if (ntC.length === 2 && (getDist(parseFloat(ntC[0]), parseFloat(ntC[1]), parseFloat(targetBaseCoords[0]), parseFloat(targetBaseCoords[1])) < 200 || isNearPlace(ntC, targetBasePark, 200))) {
                  alreadyRoutingBase = true;
              }
         }
 
         if (!alreadyRoutingBase) {
             var carDistToTarget = getDist(parseFloat(cLoc[0]), parseFloat(cLoc[1]), parseFloat(targetBaseCoords[0]), parseFloat(targetBaseCoords[1]));
-            var carAtTarget = carDistToTarget < 300;
+            var carAtTarget = carDistToTarget < 300 || isNearPlace(cLoc, targetBasePark, 300);
             var carAtHome = getDist(parseFloat(cLoc[0]), parseFloat(cLoc[1]), parseFloat(hArr[0]), parseFloat(hArr[1])) < 300;
             var returningHome = getDist(parseFloat(targetBaseCoords[0]), parseFloat(targetBaseCoords[1]), parseFloat(hArr[0]), parseFloat(hArr[1])) < 300;
 

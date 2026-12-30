@@ -37,7 +37,7 @@ Threat model: a wrong or unknown tag must not lose a trip or send the car to a w
 - [x] T1 (S1, S2, S11) Alpha: read the tag, resolve it, add `parkCoords` to events and an optional last field to the base record.
 - [x] T2 (S3, S4, S7, S8, S11) Sandbox: the two legs for an event, and the time calculation.
 - [x] T3 (S5, S6) Sandbox: the stay, the end of the day, pitstops, and the car-at-base checks.
-- [ ] T4 (S5, S6, S9, S10) Return_to_Base, Dispatcher, Dashboard, Menu_Options, Compiler.
+- [x] T4 (S5, S6, S9, S10) Return_to_Base, Dispatcher, Dashboard, Menu_Options, Compiler.
 - [ ] T5 Documents, full suite, phone package, phone check.
 
 All tasks: inline, tests first, one commit each.

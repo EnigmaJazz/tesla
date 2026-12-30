@@ -490,6 +490,7 @@ function compileTypedRow(row) {
         planningDay: row.planningDay || null,
         originSource: row.originSource || null,
         passId: passId === null ? undefined : passId,
+        carParked: row.carParked === true ? true : undefined,
         samePlace: !!row.coords && row.coords === local('virtual_loc')
     };
 
@@ -865,6 +866,7 @@ function compileTypedRow(row) {
                 planningDay: leg.planningDay,
                 originSource: leg.originSource,
                 passId: leg.passId,
+                carParked: leg.carParked,
                 departUnix: leg.actualDeparture,
                 arriveUnix: leg.actualArrival,
                 durationSecs: leg.durationSecs,

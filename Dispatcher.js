@@ -15,7 +15,7 @@ if (DATA_ROOT.charAt(DATA_ROOT.length - 1) !== "/") { DATA_ROOT += "/"; }
 // ==========================================
 
 const IDLE_SYNC_MINS = 60;  // INV-0.6 AC-10: idle sync default when no actionable trip.
-const GENERATED_LEG_ID = /^(REC|PIT|EOD)_/;  // Planner legs: to the car, a break at the base, a return.
+const GENERATED_LEG_ID = /^(PRK_)?(REC|PIT|EOD)_/;  // Planner legs: to the car, a break at the base, a return, or its drive to a parking place.
 const OPEN_ENDED_START_SECS = 60;  // A return leg that starts within this time has no fixed start.
 const AT_TARGET_RADIUS_M = 200;  // The user is already at the target of a leg.
 const SOON_SYNC_MINS = 10;  // Bucket for actionable heads within 30 minutes (replaces the stale-leg 3-min loop).

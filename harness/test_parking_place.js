@@ -93,6 +93,8 @@ function plan(o) {
   return { rows, legs, conflict, trips: rows.map((r) => r.mode + ' ' + (NAMES[r.coords] || r.coords)) };
 }
 const NAMES = { [HOME]: 'home', [OFFICE]: 'office', [PARK]: 'park', [SHOP]: 'shop', [FAR_PARK]: 'far park' };
+// The files that the dashboard and the menu read.
+const show = (legs) => ({ [DATA + 'TDS_Run_Manifest.json']: JSON.stringify({ schemaVersion: 2, state: 'committed', activeGeneration: GEN, itineraryPath: DATA + 'i.json' }), [DATA + 'i.json']: JSON.stringify(legs) });
 const leg = (p, start) => p.legs.find((l) => l.targetEventId.indexOf(start) === 0);
 
 const tests = {
@@ -211,6 +213,64 @@ const tests = {
     const p = plan({ events: [], base: h.base, now: at(8), user: OFFICE, car: FAR_PARK, atBase: true });
     assert.deepEqual(p.trips, ['LIFT far park', 'DRIVE home']);
     assert.equal(leg(p, 'REC_').departUnix, at(12));
+  },
+  'S9 the car gets the parking place, and the walk after it sends nothing to the car': () => {
+    const p = plan({ events: [visit()], now: at(8, 30) });
+    const send = (legs, now, globals) => run('Dispatcher.js', now, { [DATA + 'Itin_Master.json']: JSON.stringify(legs) }, {}, Object.assign({ Current_Status: 'Idle', User_Loc: HOME, Car_Loc: HOME }, globals)).locals;
+    const drive = send(p.legs, at(8, 30));
+    assert.equal(drive.do_tesla_nav, 'true');
+    assert.equal(drive.tds_next_coords, PARK);
+    const walk = send(p.legs.slice(1, 2), at(8, 42), { User_Loc: PARK, Car_Loc: PARK });
+    assert.equal(walk.do_tesla_nav, 'false');
+    assert.equal(walk.do_tesla_hvac, 'false');
+    assert.equal(walk.do_google_nav, 'true');
+  },
+  'S9 a return through a parking place has no fixed time': () => {
+    const legs = ['PRK_EOD_FINAL_a', 'PRK_v1'].map((id) => ({ targetEventId: id, targetCoords: PARK, mode: 'DRIVE', departurePolicy: 'ASAP', departUnix: at(9), arriveUnix: at(9, 10), durationSecs: 600 }));
+    const codes = (l) => run('Dispatcher.js', at(9), { [DATA + 'Itin_Master.json']: JSON.stringify([l]) }, {}, { Car_Connected: 'false', User_Loc: SHOP }).flashLog.join();
+    assert.match(codes(legs[0]), /OPEN_ENDED_RETURN_SYNC/);
+    assert.doesNotMatch(codes(legs[1]), /OPEN_ENDED_RETURN_SYNC/);
+  },
+  'S9 a drive to a parking place is not an event in the menu, and a parked car has no Drive Instead': () => {
+    const options = (legs, g) => run('Menu_Options.js', at(8, 40), show(legs), {}, Object.assign({ User_Loc: SHOP, Car_Loc: SHOP, TDS_Return_Coords: HOME }, g)).locals.menu_options;
+    assert.doesNotMatch(options(plan({ events: [visit()], now: at(8, 30) }).legs), /Drive|Pitstop/);
+    const walk = plan({ events: [visit()], now: at(8, 40), user: PARK }).legs;
+    assert.equal(walk[0].carParked, true);
+    assert.doesNotMatch(options(walk, { User_Loc: PARK, Car_Loc: PARK }), /Drive/);
+    const ui = run('Dashboard.js', at(8, 40), show(walk), {}, { User_Loc: PARK, Car_Loc: PARK, Current_Status: 'Idle' });
+    assert.doesNotMatch(ui.globals.TDS_Dash_Buttons, /TDS_Drive/);
+  },
+  'S10 the dashboard shows the drive to the parking place and the walk to the event': () => {
+    const text = run('Dashboard.js', at(7), show(plan({ events: [visit()], now: at(7) }).legs), {}, { User_Loc: HOME, Car_Loc: HOME }).locals.ui_sub;
+    assert.match(text, /🚗 to Parking: Visit\n.*🚶 to Visit\n/);
+    assert.doesNotMatch(text, /Late|Buf/);
+  },
+  'S10 the first trip of tomorrow shows both legs, and no part of the second trip': () => {
+    const d = 86400, today = { targetEventId: 'x', targetTitle: 'Today', targetCoords: SHOP, mode: 'DRIVE', departUnix: at(9), arriveUnix: at(9, 10), durationSecs: 600 };
+    const l = (id, title, mode, h) => ({ targetEventId: id, targetTitle: title, targetCoords: PARK, mode, departUnix: at(h) + d, arriveUnix: at(h, 10) + d, durationSecs: 600, bufferMins: 9999 });
+    const text = run('Dashboard.js', at(8), show([today, l('PRK_a', 'Parking: A', 'DRIVE', 9), l('a', 'A', 'WALK', 10), l('PRK_b', 'Parking: B', 'DRIVE', 12), l('b', 'B', 'WALK', 13)]), {}, { User_Loc: HOME, Car_Loc: HOME }).locals.ui_sub;
+    assert.match(text, /to Parking: A\n.*to A\n/);
+    assert.doesNotMatch(text.split('\n').filter((x) => /^[•➡]/.test(x)).join(), /to (Parking: )?B/);
+  },
+  'S6 S10 the dashboard treats the car at the parking place as at the stay': () => {
+    const h = stay(at(0) - 86400, at(12) + 86400, FAR_PARK), base = h.base.replace('~false~', '~true~');
+    const ui = (b, legs) => run('Dashboard.js', at(8), Object.assign(show(legs || []), { [DATA + 'TDS_Base_Geocodes.txt']: b }), {}, { User_Loc: SHOP, Car_Loc: FAR_PARK, Max_Range: '300', Car_Battery: '50' });
+    const labels = (s) => [1, 2, 3].map((n) => s.locals['ui_b' + n + '_l']).join();
+    assert.match(labels(ui(base)), /🚆 Route Hotel/);
+    assert.match(labels(ui(base.replace('~' + FAR_PARK, ''))), /🚗 Route Hotel/);
+    const back = [{ targetEventId: 'PRK_EOD_a', targetTitle: 'Parking: Hotel', targetCoords: FAR_PARK, mode: 'DRIVE', departUnix: at(8), arriveUnix: at(8, 10), durationSecs: 600, distanceMiles: 5 }];
+    assert.doesNotMatch(labels(ui(base, back)), /Route Hotel/);
+    // The charger of the stay is at the parking place.
+    const trip = [{ targetEventId: 'n1', targetTitle: 'Shop', targetCoords: SHOP, mode: 'DRIVE', departUnix: at(20), arriveUnix: at(20, 10), durationSecs: 600, distanceMiles: 5 }];
+    assert(parseInt(ui(base, trip).locals.ui_batt_needed, 10) < parseInt(ui(h.base, trip).locals.ui_batt_needed, 10));
+  },
+  'S5 the manual route to the stay drives to its parking place': () => {
+    const h = stay(at(0) - 86400, at(12), PARK);
+    const back = (g, base) => JSON.parse(run('Return_to_Base.js', at(9), { [DATA + 'TDS_Base_Geocodes.txt']: base || h.base }, {}, Object.assign({ TDS_Return_Coords: OFFICE, TDS_Return_Mode: 'AUTO', TDS_Return_Name: 'Hotel', User_Loc: SHOP, Car_Loc: SHOP }, g)).locals.par2).commands[2].payload;
+    assert.deepEqual([back().mode, back().targetCoords, back().durationSecs], ['DRIVE', PARK, secs(SHOP, PARK, 'DRIVE')]);
+    assert.equal(back({}, stay(at(0) - 86400, at(12)).base).targetCoords, OFFICE);
+    assert.equal(back({ TDS_Return_Coords: HOME }).targetCoords, HOME);
+    assert.deepEqual([back({ Car_Loc: PARK }).mode, back({ Car_Loc: PARK }).targetCoords], ['LIFT', OFFICE]);
   },
   'S11 without the tag nothing changes': () => {
     const p = plan({ events: [visit({ parkCoords: undefined })], now: at(7) });

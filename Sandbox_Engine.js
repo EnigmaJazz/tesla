@@ -534,6 +534,17 @@ function localPlanningDay(targetUnixSecs) {
     return y + "-" + m + "-" + day;
 }
 
+// Every event and stay with a parking place, as { coords, park }.
+function placesWithPark(events) {
+    const places = events.map(function (e) { return { coords: e.coords || UNUSABLE_COORDS, park: usablePark(e.parkCoords, e.coords) }; });
+    const baseRaw = readFile(DATA_ROOT + "TDS_Base_Geocodes.txt") || "";
+    if (baseRaw.indexOf("%") === -1) baseRaw.split("|").forEach(function (row) {
+        const f = row.split("~");
+        places.push({ coords: f[BASE_FIELD_COORDS], park: usablePark(f[BASE_FIELD_PARK], f[BASE_FIELD_COORDS]) });
+    });
+    return places.filter(function (p) { return p.park !== ""; });
+}
+
 function snapCoords(rawCoords, masterArray, targetCoordsToIgnore) {
     if (!rawCoords || rawCoords === UNUSABLE_COORDS) return { coords: rawCoords, snapped: false };
     let parts = rawCoords.split(",");
@@ -570,10 +581,8 @@ function snapCoords(rawCoords, masterArray, targetCoordsToIgnore) {
         if (getDist(rLat, rLon, parseFloat(ecP[0]), parseFloat(ecP[1])) <= SNAP_RADIUS_M) return { coords: masterArray[e].coords.trim(), snapped: true };
     }
 
-    const parks = masterArray.map(function (e) { return usablePark(e.parkCoords, e.coords); });
-    if (baseGeos.indexOf("%") === -1) baseGeos.split("|").forEach(function (row) { const f = row.split("~"); parks.push(usablePark(f[BASE_FIELD_PARK], f[BASE_FIELD_COORDS])); });
-    const nearPark = parks.find(function (p) { return p && distBetween(rawCoords, p) <= SNAP_RADIUS_M; });
-    if (nearPark) return { coords: nearPark, snapped: true };
+    const nearPark = placesWithPark(masterArray).find(function (p) { return distBetween(rawCoords, p.park) <= SNAP_RADIUS_M; });
+    if (nearPark) return { coords: nearPark.park, snapped: true };
     return { coords: rawCoords, snapped: false };
 }
 
@@ -1047,6 +1056,8 @@ try {
 
         function enqueueTypedRow(row) {
             const typed = buildTypedRow(row);
+            // The car is already at the parking place of this target, so a drive has no use.
+            if (typed.mode !== "DRIVE" && placesWithPark(master).some(function (p) { return p.coords === typed.coords && distBetween(state.carLoc, p.park) <= CAR_RECOVERY_RADIUS_M; })) typed.carParked = true;
             queue.push(typed);
         }
         

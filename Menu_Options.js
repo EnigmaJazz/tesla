@@ -67,10 +67,11 @@ try {
         if ((state.completedStops || {}).hasOwnProperty(id) || (state.completedDropins || {}).hasOwnProperty(id)) return false;
         return (parseInt(leg.departUnix, 10) || 0) - nowSec <= MENU_TRIP_HORIZON_SECS;
     });
-    // Drive and Pitstop change the first leg. They do nothing on a return, a break or a walk to the car.
+    // Drive and Pitstop change the first leg. They do nothing on a return, a break,
+    // a walk to the car or a drive to a parking place.
     var first = legs[0] || {};
     var firstId = first.targetEventId || "";
-    var firstIsEvent = firstId !== "" && firstId !== "MANUAL_RETURN" && !/^(PIT|EOD|REC)_/.test(firstId);
+    var firstIsEvent = firstId !== "" && firstId !== "MANUAL_RETURN" && !/^(PIT|EOD|REC|PRK)_/.test(firstId);
     var forcedDrive = firstIsEvent && overrides.hasOwnProperty(firstId) && overrides[firstId].mode === "DRIVE";
     var pendingStops = String(first.pendingStopsRaw || "").split(",").some(function (s) { return s; });
     var holds = (parseInt(globalText("TDS_Hold_Until"), 10) || 0) > nowSec;
@@ -81,7 +82,7 @@ try {
         ["🛑 Log a stop", "TDS_Ad-Hoc", pendingStops || !(atHome || atBase)],
         ["⏳ Delay", "TDS_Delay", hasOpenTrip || holds],
         // A second use of Drive Instead removes the choice.
-        forcedDrive ? ["↩️ Undo Drive", "TDS_Drive", true] : ["🚗 Drive Instead", "TDS_Drive", firstIsEvent && first.mode !== "DRIVE"],
+        forcedDrive ? ["↩️ Undo Drive", "TDS_Drive", true] : ["🚗 Drive Instead", "TDS_Drive", firstIsEvent && first.mode !== "DRIVE" && !first.carParked],
         ["🏠 Add Pitstop", "TDS_Pitstop", firstIsEvent && !atBase],
         // Away from home the car can be hard to find, also when it is near.
         ["📍 Find Car", "TDS_Find", car !== "" && !inCar && !((atHome || atBase) && near(user, car, MENU_WITH_CAR_M))],

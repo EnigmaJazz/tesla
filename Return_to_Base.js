@@ -17,6 +17,8 @@ if (DATA_ROOT.charAt(DATA_ROOT.length - 1) !== "/") { DATA_ROOT += "/"; }
 // serializes or prepends a candidate itinerary leg (RULE-8A/8B, SCRIPT-15).
 // ==========================================
 
+const PARKED_RADIUS_M = 200; // the car is at its parking place (same limit as the planner)
+
 function getDist(lat1, lon1, lat2, lon2) {
     let R = 6371e3; let rLat1 = lat1 * Math.PI / 180; let rLat2 = lat2 * Math.PI / 180;
     let dLat = (lat2 - lat1) * Math.PI / 180; let dLon = (lon2 - lon1) * Math.PI / 180;
@@ -51,11 +53,20 @@ try {
         let distM = getDist(parseFloat(uP[0]), parseFloat(uP[1]), parseFloat(cP[0]), parseFloat(cP[1]));
         let dCar = getDist(parseFloat(uP[0]), parseFloat(uP[1]), parseFloat(carP[0]), parseFloat(carP[1]));
 
+        // The parking place of the stay at this base, or "" (the last field of its base record).
+        let parkCoords = "";
+        (readFile(DATA_ROOT + "TDS_Base_Geocodes.txt") || "").split("|").forEach(function (row) {
+            let f = row.split("~");
+            if (f[2] === rCoords && nowSec >= parseFloat(f[0]) && nowSec <= parseFloat(f[1]) && /^-?[\d.]+,-?[\d.]+$/.test(f[7] || "")) parkCoords = f[7];
+        });
+        let pkP = parkCoords.split(",");
+        let isCarParked = parkCoords !== "" && getDist(parseFloat(carP[0]), parseFloat(carP[1]), parseFloat(pkP[0]), parseFloat(pkP[1])) <= PARKED_RADIUS_M;
+
         let rMode = rawMode.toUpperCase();
         if (rMode === "AUTO") {
             if (distM < 1500) {
                 rMode = "WALK";
-            } else if (dCar > 300) {
+            } else if (dCar > 300 || isCarParked) {
                 rMode = "LIFT"; // Default fallback
                 let cityZonesRaw = global('City_Transit_Zones') || "";
                 if (cityZonesRaw.length > 5) {
@@ -70,6 +81,12 @@ try {
             } else {
                 rMode = "DRIVE";
             }
+        }
+
+        let targetCoords = rCoords;
+        if (rMode === "DRIVE" && parkCoords !== "") {
+            targetCoords = parkCoords;
+            distM = getDist(parseFloat(uP[0]), parseFloat(uP[1]), parseFloat(pkP[0]), parseFloat(pkP[1]));
         }
 
         let speed = rMode === "DRIVE" ? 13.0 : (rMode === "TRANSIT" ? 8.0 : (rMode === "LIFT" ? 10.0 : 1.4));
@@ -105,7 +122,7 @@ try {
             commands: [
                 { command: 'OBSERVE_STATUS', payload: { generationId: genId, status: (modeDict[rMode] || "Traveling") + " (Heading Home)", at: nowSec } },
                 { command: 'OBSERVE_LATENESS_HALT', payload: { generationId: genId, halt: false, at: nowSec } },
-                { command: 'RETURN_TO_BASE', payload: { generationId: genId, actionId: actionId, tripId: tripId, at: nowSec, policy: "MANUAL", originCoords: uLoc, targetCoords: rCoords, targetTitle: "Return to " + rName, mode: rMode, durationSecs: durSec, distanceMiles: distMiles, planningDay: localPlanningDay(nowSec) } }
+                { command: 'RETURN_TO_BASE', payload: { generationId: genId, actionId: actionId, tripId: tripId, at: nowSec, policy: "MANUAL", originCoords: uLoc, targetCoords: targetCoords, targetTitle: "Return to " + rName, mode: rMode, durationSecs: durSec, distanceMiles: distMiles, planningDay: localPlanningDay(nowSec) } }
             ]
         }));
 
