@@ -195,9 +195,25 @@ try {
 
     let nowSec = Math.floor(Date.now() / 1000);
 
+    // The coordinates of a parking place (#park:), or "" when the lookup found none:
+    // the plan then goes to the event. The log does not hold the text of the place.
+    const unresolvedParks = [];
+    const parkingCoords = function (place, tripId) {
+        const key = place.trim().toLowerCase();
+        if (diskLower[key]) return diskLower[key];
+        if (unresolvedParks.indexOf(key) === -1) {
+            unresolvedParks.push(key);
+            flash(JSON.stringify({ timestamp: nowSec, generationId: global('TDS_Active_Generation') || null,
+                component: "Finaliser", severity: "warn", code: "PARKING_PLACE_UNRESOLVED", tripId: tripId || null, details: {} }));
+        }
+        return "";
+    };
+
     for (let i = 0; i < validEvents.length; i++) {
         let cleanLoc = (validEvents[i].loc || "").trim().toLowerCase();
         if (diskLower[cleanLoc]) validEvents[i].coords = diskLower[cleanLoc];
+        const parkCoords = validEvents[i].park ? parkingCoords(validEvents[i].park, validEvents[i].id) : "";
+        if (parkCoords) validEvents[i].parkCoords = parkCoords;
     }
 
     // ==========================================
@@ -390,6 +406,7 @@ try {
             if (parts[6] && completed.indexOf(parts[6] + "_OUT") !== -1) continue;
             let bLocClean = (parts[5] || "").trim().toLowerCase();
             if (diskLower[bLocClean]) parts[2] = diskLower[bLocClean];
+            if (parts[7]) parts[7] = parkingCoords(parts[7], parts[6]);
             finalBaseStr += (finalBaseStr.length > 0 ? "|" : "") + parts.join("~");
         }
     }

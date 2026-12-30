@@ -33,6 +33,13 @@ function getSafeId(idStr, startSecInt) {
     return idStr ? (idStr + "_" + rawStart) : rawStart;
 }
 
+// #park:<place> in the description: a parking place that is not the event. The place
+// ends at the end of the line, at the next tag, or at an HTML tag.
+function parkingPlace(desc) {
+    const m = /#park:([^#<\r\n]+)/i.exec(desc.replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&"));
+    return m ? m[1].trim() : "";
+}
+
 const SECONDS_PER_DAY = 86400;
 // 8-day ingest horizon (cutoffMs = fetchStartMs + horizon).
 const CUTOFF_LOOKAHEAD_MS = 8 * SECONDS_PER_DAY * 1000;
@@ -248,6 +255,10 @@ try {
             i++; continue;
         }
 
+        const park = parkingPlace(desc);
+        // Finaliser gives the coordinates, after the lookup of an unknown place.
+        const noteParking = function () { if (park && !diskLower[park.toLowerCase()]) missingLocs[park.toLowerCase()] = park; };
+
         let durationMs = (bEndSec * 1000) - startMs; 
         let isManualBase = /(#base|#stay|hotel|airbnb)/i.test(fullText);
         let isAutoBase = (durationMs >= autoBaseMinMs && isAllDay !== "true"); 
@@ -258,10 +269,12 @@ try {
                 let cleanKey = loc.toLowerCase();
                 let resolvedCoords = diskLower[cleanKey] || "0,0";
                 if (resolvedCoords === "0,0") missingLocs[cleanKey] = loc;
+                noteParking();
                 
-                baseStr += (baseStr.length > 0 ? "|" : "") + startSecInt + "~" + bEndSec + "~" + resolvedCoords + "~" + hasCharge + "~" + title + "~" + loc + "~" + id;
+                baseStr += (baseStr.length > 0 ? "|" : "") + startSecInt + "~" + bEndSec + "~" + resolvedCoords + "~" + hasCharge + "~" + title + "~" + loc + "~" + id + (park ? "~" + park : "");
                 
                 if (isAllDay !== "true") {
+                    const firstMarker = validEvents.length;
                     whitelistMap[id + "_IN"] = true;
                     whitelistMap[id + "_OUT"] = true;
                     
@@ -282,6 +295,7 @@ try {
                             "isEssential": isPriority 
                         });
                     }
+                    if (park) validEvents.slice(firstMarker).forEach(function (e) { e.park = park; });
                 }
             }
             i++; continue; 
@@ -292,6 +306,7 @@ try {
         let cleanKey       = loc.toLowerCase();
         let resolvedCoords = diskLower[cleanKey] || "0,0";
         if (resolvedCoords === "0,0") missingLocs[cleanKey] = loc; 
+        noteParking();
 
         whitelistMap[id] = true; 
 
@@ -301,6 +316,8 @@ try {
             "loc": loc, "coords": resolvedCoords,
             "isEssential": isPriority 
         };
+
+        if (park) evObj.park = park;
 
         if (isDropin) {
             evObj.isDropin = true;
