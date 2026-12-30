@@ -117,7 +117,7 @@ try {
     if (isDropin(ev)) {
       if (currentGroup && currentGroup.planningDay !== null && evDay !== null
           && currentGroup.planningDay !== evDay) {
-        flashLog("warn", "CLUSTER_SPLIT_DAY_BOUNDARY", {
+        flashLog("info", "CLUSTER_SPLIT_DAY_BOUNDARY", {
           index: groups.length + 1, fromDay: currentGroup.planningDay, toDay: evDay
         });
         flushGroup();
@@ -144,7 +144,7 @@ try {
         // the prior-day dropins: close the group as a tail (BASE) instead.
         if (currentGroup.planningDay !== null && evDay !== null
             && currentGroup.planningDay !== evDay) {
-          flashLog("warn", "CLUSTER_SPLIT_DAY_BOUNDARY", {
+          flashLog("info", "CLUSTER_SPLIT_DAY_BOUNDARY", {
             index: groups.length + 1, fromDay: currentGroup.planningDay, toDay: evDay
           });
           flushGroup();
