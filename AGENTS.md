@@ -107,6 +107,8 @@ Any other script that writes one of these is a bug.
 - `Battery_Logger.js` — sole writer of `TDS_Battery_Log.json`. Measures battery use from the
   car values that a sync already read. Changes no plan or estimate. The file stays on the phone;
   only a weekly report of rates and counts goes to the log.
+- `Menu_Options.js` — read-only. Stages `%menu_options`: the menu options that are useful now and not
+  already a dashboard button.
 - `TDS_Helper.js` — read-only during migration. No generic setter.
 
 ## Logging expectations

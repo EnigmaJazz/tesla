@@ -527,6 +527,7 @@ try {
     }
 
     setLocal('btn_count', String(bLabels.length));
+    setGlobal('TDS_Dash_Buttons', bActions.join(",")); // Menu_Options.js hides these actions
     for(var b = 0; b < 3; b++){
         setLocal('ui_b' + (b+1) + '_l', bLabels[b] || "");
         setLocal('ui_b' + (b+1) + '_a', bActions[b] || "");
@@ -591,4 +592,5 @@ try {
     flash("Dashboard Render Error: " + err.message);
     setLocal('ui_sub', "⚠️ Dashboard Error: " + err.message);
     setLocal('btn_count', "0");
+    setGlobal('TDS_Dash_Buttons', "");
 }

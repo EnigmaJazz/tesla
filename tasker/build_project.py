@@ -18,11 +18,13 @@ LOG_FILE = "Tasker/Tesla/Data/TDS_Log.txt"
 APPLY = "TDS_Apply_Command"
 APPLY_ID = "61"
 RETIRED = {"42": "Proc_Cluster_Route", "54": "Proc_Evaluate_Block"}
+# Menu_Options.js selects the labels that the menu shows.
 MENU = [
     ("⏱️ Depart Now", "TDS_Depart"),
     ("🛑 Log a stop", "TDS_Ad-Hoc"),
     ("⏳ Delay", "TDS_Delay"),
     ("🚗 Drive Instead", "TDS_Drive"),
+    ("↩️ Undo Drive", "TDS_Drive"),
     ("🏠 Add Pitstop", "TDS_Pitstop"),
     ("📍 Find Car", "TDS_Find"),
     ("🧭 Route to Base", "TDS_Return_Base"),
@@ -722,16 +724,16 @@ def build(p):
         ret("%final_return"),
     ])
 
-    items = ",".join(label for label, _ in MENU)
     mapping = ",\n".join("  '%s': '%s'" % pair for pair in MENU)
     dialog = p.take("38", 0, 378, sub={"Delay Departure": "Tesla"})
-    dialog.find("Str[@sr='arg3']").text = items
+    dialog.find("Str[@sr='arg3']").text = "%menu_options"
     router = [p.take("39", i, code) for i, code in enumerate(
         [37, 130, 43, 130, 43, 130, 43, 130, 43, 130, 43, 130, 130, 43, 130, 130, 43, 389, 130, 43, 130, 43, 130, 38, 512])]
     for i in (11, 14):  # the caller needs the result
         router[i].find("Int[@sr='arg1']/var").text = "%priority+1"
     p.write("39", [
         if_(("%command_text", MATCH, "TDS_Menu")),
+        script("Menu_Options.js"),
         dialog,
         stop(cond=("%ld_selected", NOT_SET, "")),
         jslet(MENU_CHOICE % mapping),
