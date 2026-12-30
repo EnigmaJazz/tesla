@@ -49,6 +49,8 @@ const TYPED_QUEUE_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SECONDS_PER_MIN = 60;             // minutes -> seconds
 const MILES_DECIMAL_PLACES = 3;         // short local-estimate distance precision
 const ARRIVAL_EVENT_ID_SUFFIX = "_IN";
+const PARKING_ROW_TYPE = "PARKING";     // the drive to a parking place; its departTime is the time to be there
+const PLANNED_WAIT_SECS = 600;          // a longer wait before a leg to the car or the parking place is a planned one
 const OVERNIGHT_GAP_SECS = 18000; // 5 h: the planner uses the same limit for an overnight stay
 const DEFAULT_DROPIN_DURATION_SECS = 0; // master event duration unset fallback
 const HOLD_UNTIL_UNSET_SECS = 0;        // TDS_Hold_Until unset fallback
@@ -606,6 +608,11 @@ function compileTypedRow(row) {
             && (!lastKept || lastKept.pitstopState === "forced" || lastKept.pitstopState === "handled")) {
             hardFloor = Math.max(hardFloor, parseInt(returnLeg.apiUnix, 10) || 0);
         }
+        // The same end counts when the way back starts with a walk to the car or a drive to its parking place.
+        if (!lastKept && pendingChain.length === 1 && returnLeg.departurePolicy === "ASAP" && (returnLeg.actionType === "RECOVERY" || returnLeg.actionType === PARKING_ROW_TYPE) && returnLeg.apiType === "DEPART"
+            && (parseInt(returnLeg.apiUnix, 10) || 0) - nowSec > PLANNED_WAIT_SECS) {
+            hardFloor = Math.max(hardFloor, parseInt(returnLeg.apiUnix, 10));
+        }
 
         // The same applies to a first leg on a later day than the leg before it, for
         // example a drive from a stay that ends then, or a drop-in before work.
@@ -630,7 +637,7 @@ function compileTypedRow(row) {
 
         let arrMatch = tailLeg.targetDesc.match(/#arr:(\d+)/i);
         let defArrMins = parseInt(global('Arrival_Buffer_Mins'), 10) || DEFAULT_BUFFER_MINS;
-        let targetBufferSecs = tailLeg.isDepart ? 0 : (arrMatch ? parseInt(arrMatch[1], 10) : defArrMins) * SECONDS_PER_MIN;
+        let targetBufferSecs = (tailLeg.isDepart || tailLeg.actionType === PARKING_ROW_TYPE) ? 0 : (arrMatch ? parseInt(arrMatch[1], 10) : defArrMins) * SECONDS_PER_MIN;
         
         if (tailLeg.apiType === "DEPART") {
             tailLeg.depTarget = tailLeg.isDepart 
@@ -724,9 +731,11 @@ function compileTypedRow(row) {
             if (delta >= 0) {
                 leg.actualBuffer = Math.floor(delta / SECONDS_PER_MIN);
 
-                if (leg.isDepart) {
+                if (leg.isDepart || leg.actionType === PARKING_ROW_TYPE) {
                     leg.actualBuffer = BUFFER_UNSET_SENTINEL; 
                 }
+            } else if (leg.actionType === PARKING_ROW_TYPE) {
+                leg.actualBuffer = BUFFER_UNSET_SENTINEL; // the leg from there to the event shows the lateness
             } else {
                 leg.actualLate = Math.ceil(Math.abs(delta) / SECONDS_PER_MIN);
                 leg.actualBuffer = 0;

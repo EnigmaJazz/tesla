@@ -79,6 +79,9 @@ const MIN_ADHOC_FIELDS = 3;            // AdHoc_Base ~-separated field floor
 const BASE_FIELD_COORDS = 2;           // TDS_Base_Geocodes.txt field: lat,lon
 const BASE_FIELD_NAME = 4;             // TDS_Base_Geocodes.txt field: display name
 const BASE_FIELD_ID = 6;               // TDS_Base_Geocodes.txt field: base id
+const BASE_FIELD_PARK = 7;             // TDS_Base_Geocodes.txt field: parking place, only with a #park: tag
+const PARKING_ID_PREFIX = "PRK_";      // the drive to a parking place, before the id of the leg it serves
+const PARKING_DWELL_SECS = 60;          // the Compiler starts a leg this long after the arrival of the leg before it
 const ADHOC_FIELD_COORDS = 2;          // AdHoc_Base field: lat,lon
 const WEEKDAY_NAME_HORIZON_DAYS = 6;   // days past which a weekday is "Next <day>"
 const TWO_DIGIT_PAD_WIDTH = 2;         // zero-pad width for date/time components
@@ -461,7 +464,7 @@ function getBase(targetTimeSecs) {
             if (targetTimeSecs >= bStart && targetTimeSecs <= bEnd) {
                 if (bDur < shortestDuration) {
                     shortestDuration = bDur;
-                    bestBase = { coords: parts[BASE_FIELD_COORDS], name: parts[BASE_FIELD_NAME] || "Base", end: bEnd };
+                    bestBase = { coords: parts[BASE_FIELD_COORDS], name: parts[BASE_FIELD_NAME] || "Base", end: bEnd, park: usablePark(parts[BASE_FIELD_PARK], parts[BASE_FIELD_COORDS]) };
                 }
             }
         }
@@ -473,6 +476,33 @@ function getBase(targetTimeSecs) {
 function distBetween(a, b) {
     const p = a.split(","), q = b.split(",");
     return getDist(parseFloat(p[0]), parseFloat(p[1]), parseFloat(q[0]), parseFloat(q[1]));
+}
+
+// The parking place of an event or a stay, or "" without one. A place at the
+// event itself needs no second leg.
+function usablePark(parkCoords, placeCoords) {
+    const park = String(parkCoords || "").trim();
+    if (!/^-?[\d.]+,-?[\d.]+$/.test(park) || park === UNUSABLE_COORDS) return "";
+    return distBetween(park, placeCoords || UNUSABLE_COORDS) > SNAP_RADIUS_M ? park : "";
+}
+
+// A target is a place with coords and an optional park.
+function parkedOnwardMode(target) {
+    return getRecoveryMode(target.park, target.coords, distBetween(target.park, target.coords));
+}
+
+// With the car already at the parking place there is nothing to drive.
+function modeWithParkedCar(mode, from, target, carLoc) {
+    if (mode !== "DRIVE" || !target.park || distBetween(carLoc, target.park) > CAR_RECOVERY_RADIUS_M) return mode;
+    return getRecoveryMode(from, target.coords, distBetween(from, target.coords));
+}
+
+// A car at the parking place of the base is at the base.
+function isCarAtBase(carLoc, base) {
+    return distBetween(carLoc, base.coords) <= BASE_DISTANCE_M || (!!base.park && distBetween(carLoc, base.park) <= BASE_DISTANCE_M);
+}
+function isCarAwayFrom(carLoc, base) {
+    return distBetween(carLoc, base.coords) > BASE_DISTANCE_M && !isCarAtBase(carLoc, base);
 }
 
 // The base that applies when a temporary base at loc ends, or null when loc is
@@ -539,6 +569,11 @@ function snapCoords(rawCoords, masterArray, targetCoordsToIgnore) {
         let ecP = (masterArray[e].coords || "0,0").split(",");
         if (getDist(rLat, rLon, parseFloat(ecP[0]), parseFloat(ecP[1])) <= SNAP_RADIUS_M) return { coords: masterArray[e].coords.trim(), snapped: true };
     }
+
+    const parks = masterArray.map(function (e) { return usablePark(e.parkCoords, e.coords); });
+    if (baseGeos.indexOf("%") === -1) baseGeos.split("|").forEach(function (row) { const f = row.split("~"); parks.push(usablePark(f[BASE_FIELD_PARK], f[BASE_FIELD_COORDS])); });
+    const nearPark = parks.find(function (p) { return p && distBetween(rawCoords, p) <= SNAP_RADIUS_M; });
+    if (nearPark) return { coords: nearPark, snapped: true };
     return { coords: rawCoords, snapped: false };
 }
 
@@ -858,7 +893,8 @@ try {
                     
                     let latestValidDepart = leaveSec + LATEST_DEPART_GRACE_SECS; 
                     if (targetId) {
-                        let tEv = master.find(e => getSafeId(e) === targetId);
+                        const servedId = targetId.replace(PARKING_ID_PREFIX, "");
+                        let tEv = master.find(e => getSafeId(e) === servedId);
                         if (tEv) latestValidDepart = forceSeconds(tEv.end) - (activeLeg.durationSecs || 0);
                     }
 
@@ -1253,6 +1289,35 @@ try {
             return null;
         }
 
+        function routeSecs(from, to, mode, atUnix) {
+            return getCachedTime(from, to, mode, atUnix) || Math.round(distBetween(from, to) / getSpeed(mode));
+        }
+
+        // The travel time to a target. A drive to a parking place includes the way from there.
+        function tripSecs(from, target, mode, atUnix) {
+            if (mode !== "DRIVE" || !target.park) return routeSecs(from, target.coords, mode, atUnix);
+            const driveSecs = routeSecs(from, target.park, mode, atUnix) + PARKING_DWELL_SECS;
+            return driveSecs + routeSecs(target.park, target.coords, parkedOnwardMode(target), atUnix + driveSecs);
+        }
+
+        function eventTarget(ev) {
+            const coords = ev.coords || UNUSABLE_COORDS;
+            return { coords: coords, park: usablePark(ev.parkCoords, coords) };
+        }
+
+        function milesBetween(a, b) { return parseFloat((distBetween(a, b) * METERS_TO_MILES).toFixed(1)); }
+
+        // A drive to a base with a parking place goes there first. The state moves to the
+        // parking place, and the result is the mode of the leg from there to the base.
+        function driveToBasePark(base, mode, returnId) {
+            if (mode !== "DRIVE" || !base.park) return mode;
+            const driveSecs = routeSecs(state.loc, base.park, mode, state.time);
+            enqueueTypedRow({ rowType: "PARKING", title: "Parking: " + base.name, coords: base.park, mode: mode, displayTime: state.time, departTime: state.time + driveSecs, pitstopState: "false", apiTimeType: "DEPART", apiTimeUnix: state.time, evId: PARKING_ID_PREFIX + returnId, evLoc: base.name, engineLateMins: 0, currentLegStable: true, dropinStatusFlag: "none", safeDesc: "Parking", adHoc: [], routeDurationSecs: driveSecs, routeDistanceMiles: milesBetween(state.loc, base.park), departurePolicy: "ASAP" });
+            state.time += driveSecs;
+            state.loc = state.carLoc = base.park;
+            return parkedOnwardMode(base);
+        }
+
         function simulateChainArrival(startIndex, endIndex, startState, targetMode, skipEvId) {
             let sTime = startState.time; let sLoc = startState.loc; let sCarLoc = startState.carLoc;
             for (let m = startIndex; m <= endIndex; m++) {
@@ -1267,7 +1332,9 @@ try {
                 let sDepBuf = isDepart ? 0 : (sDepMatch ? parseInt(sDepMatch[1], 10) : defDepMins) * SECONDS_PER_MIN;
                 
                 let travelSecs = 0; let recSecs = 0;
-                if (targetMode === "DRIVE") {
+                const sTarget = eventTarget(sEv);
+                const legMode = modeWithParkedCar(targetMode, sLoc, sTarget, sCarLoc);
+                if (legMode === "DRIVE") {
                     let cDist = getDist(parseFloat(sLoc.split(",")[0]), parseFloat(sLoc.split(",")[1]), parseFloat(sCarLoc.split(",")[0]), parseFloat(sCarLoc.split(",")[1]));
                     if (cDist > CAR_RECOVERY_RADIUS_M) {
                         let cMode = getRecoveryMode(sLoc, sCarLoc, cDist);
@@ -1275,7 +1342,7 @@ try {
                         travelSecs += recSecs; sLoc = sCarLoc; 
                     }
                 }
-                let simRouteSecs = getCachedTime(sLoc, sCoords, targetMode, (sTime + recSecs)) || Math.round(getDist(parseFloat(sLoc.split(",")[0]), parseFloat(sLoc.split(",")[1]), parseFloat(sCoords.split(",")[0]), parseFloat(sCoords.split(",")[1])) / getSpeed(targetMode));
+                let simRouteSecs = tripSecs(sLoc, sTarget, legMode, sTime + recSecs);
                 travelSecs += simRouteSecs;
                 
                 let adHocObj = getRemainingStops(sEvId, sDesc, completedStopsRaw);
@@ -1304,7 +1371,7 @@ try {
                     sTime = Math.max(arr, doorTarget) + sArrBuf + (sEvEnd - sEvStart) + sDepBuf;
                 }
                 
-                sLoc = sCoords; if (targetMode === "DRIVE") sCarLoc = sCoords; 
+                sLoc = sCoords; if (legMode === "DRIVE") sCarLoc = sTarget.park || sCoords; 
             }
             return sTime;
         }
@@ -1335,7 +1402,8 @@ try {
                 let bufDep = isDep ? 0 : (depM ? parseInt(depM[1], 10) : defDepMins) * SECONDS_PER_MIN;
                 
                 let calc = calcMode(simLoc, sCoords, sEv.start ? sEv.start.toString() : "", sText, sId);
-                let mode = ov.mode || calc.mode; let legSecs = 0;
+                const sTarget = eventTarget(sEv);
+                let mode = modeWithParkedCar(ov.mode || calc.mode, simLoc, sTarget, simCar); let legSecs = 0;
 
                 if (mode === "DRIVE") {
                     let dCar = getDist(parseFloat(simLoc.split(",")[0]), parseFloat(simLoc.split(",")[1]), parseFloat(simCar.split(",")[0]), parseFloat(simCar.split(",")[1]));
@@ -1346,7 +1414,7 @@ try {
                     }
                 }
 
-                legSecs += getCachedTime(simLoc, sCoords, mode, (simTime + legSecs)) || Math.round(getDist(parseFloat(simLoc.split(",")[0]), parseFloat(simLoc.split(",")[1]), parseFloat(sCoords.split(",")[0]), parseFloat(sCoords.split(",")[1])) / getSpeed(mode));
+                legSecs += tripSecs(simLoc, sTarget, mode, simTime + legSecs);
                 
                 let adHocObj = getRemainingStops(sId, sEv.desc || "", completedStopsRaw);
                 legSecs += adHocObj.secs;
@@ -1374,7 +1442,7 @@ try {
                     simTime = Math.max(doorArr, doorTarget) + bufArr + (sEnd - sStart) + bufDep;
                 }
                 
-                simLoc = sCoords; if (mode === "DRIVE") simCar = sCoords;
+                simLoc = sCoords; if (mode === "DRIVE") simCar = sTarget.park || sCoords;
             }
             return { target: targetResult, maxSpill: maxDownstreamLate };
         }
@@ -1391,7 +1459,7 @@ try {
             const dailyWalkAtEntry = dailyWalkDist;
             const wasDropin = master[i - 1].isDropin;
             let ev = master[i - 1]; let evStart = forceSeconds(ev.start); 
-            let evCoords = ev.coords || "0,0"; let evStartStr = ev.start ? ev.start.toString() : "";
+            let evCoords = ev.coords || "0,0"; const evTarget = eventTarget(ev); let evStartStr = ev.start ? ev.start.toString() : "";
             let evTitle = (ev.title || "Event").replace(/^(Start:|End:)\s*/i, "");
             let evId = getSafeId(ev);
             let evLoc = ev.loc || "Unknown Location"; let evDesc = ev.desc || "";
@@ -1427,7 +1495,7 @@ try {
                 let activeBase = getBase(state.time);
                 let distToBase = getDist(parseFloat(state.loc.split(",")[0]), parseFloat(state.loc.split(",")[1]), parseFloat(activeBase.coords.split(",")[0]), parseFloat(activeBase.coords.split(",")[1]));
                 if (distToBase > BASE_DISTANCE_M) {
-                    let eodModeB = calcMode(state.loc, activeBase.coords, "", "", "").mode;
+                    let eodModeB = modeWithParkedCar(calcMode(state.loc, activeBase.coords, "", "", "").mode, state.loc, activeBase, state.carLoc);
                     let carDistB = getDist(parseFloat(state.loc.split(",")[0]), parseFloat(state.loc.split(",")[1]), parseFloat(state.carLoc.split(",")[0]), parseFloat(state.carLoc.split(",")[1]));
                     if (carDistB > CAR_RECOVERY_RADIUS_M && eodModeB === "DRIVE") {
                         let recModeB = getRecoveryMode(state.loc, state.carLoc, carDistB);
@@ -1436,6 +1504,7 @@ try {
                         state.time += rTimeB;
                         state.loc = state.carLoc;
                     }
+                    eodModeB = driveToBasePark(activeBase, eodModeB, "EOD_BND_" + evId);
                     enqueueTypedRow({ rowType: "EOD_RETURN", title: activeBase.name, coords: activeBase.coords, mode: eodModeB, displayTime: state.time, departTime: (state.time + DURATION_ESTIMATE_SECS), pitstopState: "end_of_day", apiTimeType: "DEPART", apiTimeUnix: state.time, evId: "EOD_BND_" + evId, evLoc: activeBase.name, engineLateMins: 0, currentLegStable: true, dropinStatusFlag: "none", safeDesc: "Return Journey", adHoc: [], departurePolicy: "ASAP", planningDay: chainPlanningDay });
                     simAtBase = true;
                     state.loc = activeBase.coords;
@@ -1504,8 +1573,8 @@ try {
                         let eodMode = calcMode(state.loc, activeBase.coords, "", "", "").mode;
                         let tailInheritedId = "EOD_EARLY_" + (master[i - 2] ? getSafeId(master[i - 2]) : "DEFAULT");
 
-                        let carDistToBase = getDist(parseFloat(state.carLoc.split(",")[0]), parseFloat(state.carLoc.split(",")[1]), parseFloat(activeBase.coords.split(",")[0]), parseFloat(activeBase.coords.split(",")[1]));
-                        if (carDistToBase > BASE_DISTANCE_M) eodMode = "DRIVE";
+                        if (isCarAwayFrom(state.carLoc, activeBase)) eodMode = "DRIVE";
+                        eodMode = modeWithParkedCar(eodMode, state.loc, activeBase, state.carLoc);
 
                         let carDistEOD = getDist(parseFloat(state.loc.split(",")[0]), parseFloat(state.loc.split(",")[1]), parseFloat(state.carLoc.split(",")[0]), parseFloat(state.carLoc.split(",")[1]));
                         if (eodMode === "DRIVE" && carDistEOD > CAR_RECOVERY_RADIUS_M) {
@@ -1517,6 +1586,7 @@ try {
                             state.loc = state.carLoc;
                         }
 
+                        eodMode = driveToBasePark(activeBase, eodMode, tailInheritedId);
                         enqueueTypedRow({ rowType: "EOD_RETURN", title: activeBase.name, coords: activeBase.coords, mode: eodMode, displayTime: state.time, departTime: (state.time + DURATION_ESTIMATE_SECS), pitstopState: "end_of_day", apiTimeType: "DEPART", apiTimeUnix: state.time, evId: tailInheritedId, evLoc: activeBase.name, engineLateMins: 0, currentLegStable: true, dropinStatusFlag: "none", safeDesc: "Return Journey", adHoc: [], departurePolicy: "ASAP" });
                         state.loc = activeBase.coords;
                         if (eodMode === "DRIVE") state.carLoc = activeBase.coords;
@@ -1584,7 +1654,10 @@ try {
                         let nC = nextStrict.coords.split(",");
                         let eLocP = evCoords.split(",");
                         // A straight line is shorter than the road: use the known route when there is one.
-                        let baseDriveSecs = getCachedTime(evCoords, nextStrict.coords, "DRIVE", forceSeconds(nextStrict.start))
+                        const nextTarget = eventTarget(nextStrict);
+                        let baseDriveSecs = (evTarget.park ? routeSecs(evCoords, evTarget.park, parkedOnwardMode(evTarget), forceSeconds(nextStrict.start)) : 0)
+                            + ((evTarget.park || nextTarget.park) ? tripSecs(evTarget.park || evCoords, nextTarget, "DRIVE", forceSeconds(nextStrict.start)) : 0)
+                            || getCachedTime(evCoords, nextStrict.coords, "DRIVE", forceSeconds(nextStrict.start))
                             || Math.round(getDist(parseFloat(eLocP[0]), parseFloat(eLocP[1]), parseFloat(nC[0]), parseFloat(nC[1])) / getSpeed("DRIVE"));
                         
                         let nArrMatch = (nextStrict.desc || "").match(/#arr:(\d+)/i);
@@ -1611,7 +1684,7 @@ try {
                     } else {
                         evStartTarget = closeUnix - (ev.duration || 0) - evArrBufSecs;
                         // Do not leave the base for a place that is still closed.
-                        const travelSecs = getCachedTime(state.loc, evCoords, "DRIVE", openUnix) || Math.round(distToEventDirect / getSpeed("DRIVE"));
+                        const travelSecs = tripSecs(state.loc, evTarget, "DRIVE", openUnix);
                         if (simAtBase && openUnix - travelSecs > state.time) { evStartTarget = openUnix; leavesForDropin = true; }
                     }
                     // On foot, wait for the calendar time, and not for the closing time
@@ -1648,6 +1721,8 @@ try {
                 routeToEv.mode = appliedDefaultModes[evId];
                 routeToEv.isForced = true;
             }
+            routeToEv.mode = modeWithParkedCar(routeToEv.mode, state.loc, evTarget, state.carLoc);
+            const parksFirst = routeToEv.mode === "DRIVE" && evTarget.park !== "";
             if (routeToEv.isForced) isBypassed = true;
 
             let arrivalSkipRadius = routeToEv.isForced ? ARRIVAL_SKIP_FORCED_RADIUS_M : ARRIVAL_SKIP_RADIUS_M;
@@ -1709,32 +1784,33 @@ try {
                 && (csvHasOccurrence(getOvr('Skipped_Pitstops'), evId) || hasExactOverride(evId, "pitstop", "skipped"));
             // With the car at the base, a walk ends there without a planned break.
             const walkEndsAtCar = isOutOnFoot && !isOvernightGap(state.time) && activeBase.coords !== UNUSABLE_COORDS
-                && distBetween(state.carLoc, activeBase.coords) <= BASE_DISTANCE_M
+                && isCarAtBase(state.carLoc, activeBase)
                 && !csvHasOccurrence(getOvr('Forced_Pitstops'), evId) && !hasExactOverride(evId, "pitstop", "forced");
             let distToBaseCheck = activeBase.coords !== UNUSABLE_COORDS ? getDist(parseFloat(state.loc.split(",")[0]), parseFloat(state.loc.split(",")[1]), parseFloat(activeBase.coords.split(",")[0]), parseFloat(activeBase.coords.split(",")[1])) : DIST_UNKNOWN_SENTINEL;
             
             if (preGap > 0 && activeBase.coords !== UNUSABLE_COORDS && distToBaseCheck > BASE_DISTANCE_M && !pitstopSkipped && !walkEndsAtCar) {
                 let routeToBase = calcMode(state.loc, activeBase.coords, evStartStr, "", evId); let recTimeBase = 0;
                 
-                let carDistToBasePit = getDist(parseFloat(state.carLoc.split(",")[0]), parseFloat(state.carLoc.split(",")[1]), parseFloat(activeBase.coords.split(",")[0]), parseFloat(activeBase.coords.split(",")[1]));
-                if (carDistToBasePit > BASE_DISTANCE_M) routeToBase.mode = "DRIVE";
+                if (isCarAwayFrom(state.carLoc, activeBase)) routeToBase.mode = "DRIVE";
+                routeToBase.mode = modeWithParkedCar(routeToBase.mode, state.loc, activeBase, state.carLoc);
 
                 if (routeToBase.mode === "DRIVE" && carDist > CAR_RECOVERY_RADIUS_M) {
                     let cRecMode = getRecoveryMode(state.loc, state.carLoc, carDist);
                     recTimeBase = getCachedTime(state.loc, state.carLoc, cRecMode, state.time) || Math.round(carDist / getSpeed(cRecMode));
                 }
-                let timeToBase = getCachedTime(state.carLoc, activeBase.coords, routeToBase.mode, (state.time + recTimeBase)) || Math.round(routeToBase.dist / getSpeed(routeToBase.mode));
+                let timeToBase = activeBase.park ? tripSecs(routeToBase.mode === "DRIVE" ? state.carLoc : state.loc, activeBase, routeToBase.mode, state.time + recTimeBase) : getCachedTime(state.carLoc, activeBase.coords, routeToBase.mode, (state.time + recTimeBase)) || Math.round(routeToBase.dist / getSpeed(routeToBase.mode));
                 
-                let tempCarLoc = (routeToBase.mode === "DRIVE") ? activeBase.coords : state.carLoc;
+                let tempCarLoc = (routeToBase.mode === "DRIVE") ? (activeBase.park || activeBase.coords) : state.carLoc;
                 let tempCarDist = getDist(parseFloat(activeBase.coords.split(",")[0]), parseFloat(activeBase.coords.split(",")[1]), parseFloat(tempCarLoc.split(",")[0]), parseFloat(tempCarLoc.split(",")[1]));
                 
                 let routeBaseToEv = calcMode(activeBase.coords, evCoords, evStartStr, evText, evId); let recTimeEv = 0;
+                routeBaseToEv.mode = modeWithParkedCar(routeBaseToEv.mode, activeBase.coords, evTarget, tempCarLoc);
                 let estPitLeave = state.time + recTimeBase + timeToBase + PITSTOP_BUFFER_SECS;
                 if (routeBaseToEv.mode === "DRIVE" && tempCarDist > CAR_RECOVERY_RADIUS_M) {
                      let cRecMode2 = getRecoveryMode(activeBase.coords, tempCarLoc, tempCarDist);
                      recTimeEv = getCachedTime(activeBase.coords, tempCarLoc, cRecMode2, estPitLeave) || Math.round(tempCarDist / getSpeed(cRecMode2));
                 }
-                let timeBaseToEv = getCachedTime(tempCarLoc, evCoords, routeBaseToEv.mode, (estPitLeave + recTimeEv)) || Math.round(routeBaseToEv.dist / getSpeed(routeBaseToEv.mode));
+                let timeBaseToEv = (evTarget.park && routeBaseToEv.mode === "DRIVE") ? tripSecs(tempCarLoc, evTarget, "DRIVE", estPitLeave + recTimeEv) : getCachedTime(tempCarLoc, evCoords, routeBaseToEv.mode, (estPitLeave + recTimeEv)) || Math.round(routeBaseToEv.dist / getSpeed(routeBaseToEv.mode));
                 
                 let totalDetour = recTimeBase + timeToBase + PITSTOP_BUFFER_SECS + recTimeEv + timeBaseToEv;
                 let isForcedPitstop = (csvHasOccurrence(getOvr('Forced_Pitstops'), evId) || hasExactOverride(evId, "pitstop", "forced"));
@@ -1784,6 +1860,10 @@ try {
                     
                     let currentLegStable = (i === idx) ? state.isStableOrigin.toString() : "true";
                     let stopPolicy = (stopType === "EOD_RETURN" || pitFlag === "forced" || pitstopState === "handled" || pitstopState === "forced") ? "ASAP" : "JIT";
+                    if (routeToBase.mode === "DRIVE" && activeBase.park) {
+                        routeToBase.mode = driveToBasePark(activeBase, routeToBase.mode, compositeId);
+                        timeToBase = routeSecs(state.loc, activeBase.coords, routeToBase.mode, state.time);
+                    }
                     enqueueTypedRow({ rowType: stopType, title: activeBase.name, coords: activeBase.coords, mode: routeToBase.mode, displayTime: evStart, departTime: (state.time + timeToBase), pitstopState: pitFlag, apiTimeType: "DEPART", apiTimeUnix: state.time, evId: compositeId, evLoc: activeBase.name, engineLateMins: 0, currentLegStable: currentLegStable, dropinStatusFlag: "none", safeDesc: stopDesc, adHoc: [], departurePolicy: stopPolicy });
                     state.loc = activeBase.coords; 
                     state.time += timeToBase + (isOvernight ? 0 : PITSTOP_BUFFER_SECS); 
@@ -1817,7 +1897,16 @@ try {
                 notifQueue.push("Auto-Applied: " + evTitle + "|Routinely ignoring walk limits based on history.|TDS_CLEAR_DEFAULT|" + routineKey + "^IGNOREWALK|" + coreId);
             }
             
-            let routeTimeSecs = getCachedTime(originLeg, evCoords, routeToEv.mode, (state.time + recWalkSecs)) || Math.round(actualDriveDist / getSpeed(routeToEv.mode));
+            // With a parking place, the route is the drive to it. The onward leg follows it.
+            let onwardMode = ""; let onwardSecs = 0;
+            if (parksFirst) {
+                actualDriveDist = distBetween(originLeg, evTarget.park);
+                onwardMode = parkedOnwardMode(evTarget);
+                onwardSecs = routeSecs(evTarget.park, evCoords, onwardMode, state.time + recWalkSecs);
+                estTravelSecs += PARKING_DWELL_SECS + onwardSecs;
+                if (onwardMode === "WALK") legWalkDist += distBetween(evTarget.park, evCoords);
+            }
+            let routeTimeSecs = getCachedTime(originLeg, parksFirst ? evTarget.park : evCoords, routeToEv.mode, (state.time + recWalkSecs)) || Math.round(actualDriveDist / getSpeed(routeToEv.mode));
             estTravelSecs += routeTimeSecs;
             dailyWalkDist += legWalkDist;
 
@@ -2145,12 +2234,22 @@ try {
             let routeDistMiles = parseFloat((actualDriveDist * METERS_TO_MILES).toFixed(1));
             let legDurCol = (routeTimeSecs > 0) ? String(routeTimeSecs) : "";
             let legDistCol = (routeDistMiles > 0) ? String(routeDistMiles) : "";
-            enqueueTypedRow({ rowType: "EVENT", title: evTitle, coords: evCoords, mode: routeToEv.mode, displayTime: displayTime, departTime: trueDepartureTime, pitstopState: pitstopState, apiTimeType: apiTimeType, apiTimeUnix: apiTimeUnix, evId: evId, evLoc: evLoc, engineLateMins: engineLateMins, currentLegStable: currentLegStable, dropinStatusFlag: dropinStatusFlag, safeDesc: safeDesc, adHoc: adHocObj.arr, routeDurationSecs: legDurCol, routeDistanceMiles: legDistCol, departurePolicy: legPolicy });
+            let rowMode = routeToEv.mode; let rowPolicy = legPolicy; let rowStable = currentLegStable;
+            if (parksFirst) {
+                // The time to be at the parking place: the Compiler counts back from it with the real route.
+                const arriveTarget = (ev.isDropin && isAttachedDropin) ? Math.max(openUnix, evStartTarget) : evStartTarget;
+                const parkBy = isDepart ? evStart + routeTimeSecs : arriveTarget - onwardSecs - PARKING_DWELL_SECS - adHocObj.secs;
+                enqueueTypedRow({ rowType: "PARKING", title: "Parking: " + evTitle, coords: evTarget.park, mode: "DRIVE", displayTime: displayTime, departTime: Math.max(apiTimeUnix + routeTimeSecs, parkBy), pitstopState: "false", apiTimeType: apiTimeType, apiTimeUnix: apiTimeUnix, evId: PARKING_ID_PREFIX + evId, evLoc: evLoc, engineLateMins: 0, currentLegStable: currentLegStable, dropinStatusFlag: "none", safeDesc: /(#charge|charging)/i.test(evText) ? encodeURIComponent("#charge") : "Parking", adHoc: [], routeDurationSecs: legDurCol, routeDistanceMiles: legDistCol, departurePolicy: legPolicy });
+                apiTimeUnix += routeTimeSecs + PARKING_DWELL_SECS; apiTimeType = "DEPART";
+                rowMode = onwardMode; rowPolicy = "ASAP"; rowStable = "true";
+                legDurCol = String(onwardSecs); legDistCol = String(milesBetween(evTarget.park, evCoords));
+            }
+            enqueueTypedRow({ rowType: "EVENT", title: evTitle, coords: evCoords, mode: rowMode, displayTime: displayTime, departTime: trueDepartureTime, pitstopState: pitstopState, apiTimeType: apiTimeType, apiTimeUnix: apiTimeUnix, evId: evId, evLoc: evLoc, engineLateMins: engineLateMins, currentLegStable: rowStable, dropinStatusFlag: dropinStatusFlag, safeDesc: safeDesc, adHoc: adHocObj.arr, routeDurationSecs: legDurCol, routeDistanceMiles: legDistCol, departurePolicy: rowPolicy });
             plannedEventSeen = true;
 
             if (i === idx) state.isStableOrigin = false;
             state.loc = evCoords; state.time = trueDepartureTime;
-            if (routeToEv.mode === "DRIVE") state.carLoc = evCoords;
+            if (routeToEv.mode === "DRIVE") state.carLoc = evTarget.park || evCoords;
             simAtBase = false;
             skipIdx = i + 1; 
         }
@@ -2164,7 +2263,7 @@ try {
             if (afterBase) { state.time = Math.max(state.time, eodBase.end); eodBase = afterBase; }
             // INV-0.4 vehicle rule: a car away from base must come back, also
             // after an unplanned trip. A walk with the car at base makes no return.
-            const isCarAway = state.carLoc !== UNUSABLE_COORDS && eodBase.coords !== UNUSABLE_COORDS && distBetween(state.carLoc, eodBase.coords) > BASE_DISTANCE_M;
+            const isCarAway = state.carLoc !== UNUSABLE_COORDS && eodBase.coords !== UNUSABLE_COORDS && isCarAwayFrom(state.carLoc, eodBase);
             if (!plannedEventSeen && !isCarAway) {
                 // Slice B (REQ-INV0_4-1): unplanned empty-day movement must
                 // not create a return. No planned travel was enqueued this
@@ -2185,8 +2284,8 @@ try {
                 let eodMode = calcMode(state.loc, eodBase.coords, "", "", "").mode;
                 let finalAnchorId = "EOD_FINAL_" + (master.length > 0 ? getSafeId(master[master.length - 1]) : "DEFAULT");
 
-                let carDistToBase = getDist(parseFloat(state.carLoc.split(",")[0]), parseFloat(state.carLoc.split(",")[1]), parseFloat(eodBase.coords.split(",")[0]), parseFloat(eodBase.coords.split(",")[1]));
-                if (carDistToBase > BASE_DISTANCE_M) eodMode = "DRIVE";
+                if (isCarAwayFrom(state.carLoc, eodBase)) eodMode = "DRIVE";
+                eodMode = modeWithParkedCar(eodMode, state.loc, eodBase, state.carLoc);
 
                 let carDistEOD = getDist(parseFloat(state.loc.split(",")[0]), parseFloat(state.loc.split(",")[1]), parseFloat(state.carLoc.split(",")[0]), parseFloat(state.carLoc.split(",")[1]));
                 if (eodMode === "DRIVE" && carDistEOD > CAR_RECOVERY_RADIUS_M) {
@@ -2197,6 +2296,7 @@ try {
                     state.loc = state.carLoc;
                 }
 
+                eodMode = driveToBasePark(eodBase, eodMode, finalAnchorId);
                 enqueueTypedRow({ rowType: "EOD_RETURN", title: eodBase.name, coords: eodBase.coords, mode: eodMode, displayTime: state.time, departTime: (state.time + DURATION_ESTIMATE_SECS), pitstopState: "end_of_day", apiTimeType: "DEPART", apiTimeUnix: state.time, evId: finalAnchorId, evLoc: eodBase.name, engineLateMins: 0, currentLegStable: true, dropinStatusFlag: "none", safeDesc: "Return Journey", adHoc: [], departurePolicy: "ASAP" });
                 simAtBase = true;
             }
