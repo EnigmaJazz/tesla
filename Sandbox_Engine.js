@@ -1615,6 +1615,15 @@ try {
                 }
             }
 
+            // An accepted late start moves the end of the event, counted from the arrival.
+            // While the user is still there, the event is over only at that later end.
+            const acceptedLateness = csvHasOccurrence(ignoredLateness, evId) || hasExactOverride(evId, "ignoreLateness");
+            const endShifts = acceptedLateness && getLatenessMode(evId, ignoredLateness) !== "fixed";
+            const shiftedEndFrom = function (arrivedUnix) { return Math.max(arrivedUnix, evStartTarget) + evArrBufSecs + (evEnd - evStart); };
+            if (endShifts && !ev.isDropin && sbArrivals[evId] < evEnd && distToEventDirect < ARRIVAL_SKIP_RADIUS_M) {
+                evDeadline = Math.max(evDeadline, shiftedEndFrom(sbArrivals[evId]));
+            }
+
             if (evDeadline <= state.time || csvHasOccurrence(skippedEvents, evId) || hasExactOverride(evId, "skip")) { skipIdx = i + 1; continue; }
             
             let routeToEv = calcMode(state.loc, evCoords, evStartStr, evText, evId);
@@ -1631,10 +1640,8 @@ try {
                 // The user is at the event, so it ends at its calendar time. Only an
                 // accepted late start moves the end, and it counts from the arrival:
                 // from the time of this pass, the end would move at each sync.
-                const acceptedLateness = csvHasOccurrence(ignoredLateness, evId) || hasExactOverride(evId, "ignoreLateness");
-                if (acceptedLateness && getLatenessMode(evId, ignoredLateness) !== "fixed") {
-                    const arrivedUnix = sbArrivals[evId] || state.time;
-                    state.time = Math.max(state.time, Math.max(arrivedUnix, evStartTarget) + evArrBufSecs + (evEnd - evStart)) + evDepBufSecs;
+                if (endShifts) {
+                    state.time = Math.max(state.time, shiftedEndFrom(sbArrivals[evId] || state.time)) + evDepBufSecs;
                 } else state.time = Math.max(state.time, evEnd) + evDepBufSecs;
                 state.loc = evCoords; 
                 simAtBase = false;
