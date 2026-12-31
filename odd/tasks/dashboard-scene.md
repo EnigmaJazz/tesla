@@ -1,0 +1,40 @@
+# Dashboard as a Tasker scene
+
+Objective: show the plan on a full screen that the owner opens from the notification.
+Branch `feat/dashboard-scene` from `feat/parking-place` (`19f61ce`), because both change `Dashboard.js` and the phone folder
+holds one version. Merge it after the parking place. Status: **plan, waits for the owner's choice of scope**.
+
+Threat model: a scene that fails to open must not remove the notification, the buttons or the menu. Hostile text in a calendar
+title must not break the scene JSON. Other attacks are out of scope.
+
+## Facts
+
+- The display is now an AutoNotification notification (`TeslaEngine`) from `Proc_Render_Dashboard`. It has at most nine text
+  lines and three buttons. A tap sends `TDS_Menu`, and `UI_Action_Router` shows a list dialog with `%menu_options`.
+- The project has no scene. The export is from Tasker 6.8.2-beta. Scenes V2 came with Tasker 6.7: a JSON layout that the
+  action "Show Scene v2" shows by name or as inline JSON. A script can write this JSON, and tests can check it.
+- The action code 479 and its argument order come from a third-party project, not from the Tasker documentation.
+  The keys of the "run a command" tap action are not confirmed. Both need a check on the phone (T1).
+- No source confirms that a notification opens a scene directly. The tap must go through the present `TDS_Menu` command.
+
+## Proposed scope (option A)
+
+- **S1** The notification stays as it is, with its countdown, buttons and lock screen text.
+- **S2** A tap on the notification opens the scene in place of the list dialog.
+- **S3** The scene shows the status and next sync, the battery now and needed, and one card for each trip. There is no
+  nine-line limit. Late trips and charge warnings have a different colour.
+- **S4** The scene shows the present buttons and the useful menu options. Each one sends its present command.
+- **S5** If the scene cannot be built, the list dialog opens as now, and the log records the reason without places or titles.
+- **S6** The scene is read-only. It reads one committed generation and writes no data file.
+
+## Tasks
+
+- [ ] T1 A small test scene with one text and one button. The owner checks on the phone that it opens and that the button works.
+- [ ] T2 (S3, S6) Build the scene JSON, tests first.
+- [ ] T3 (S2, S4, S5) Connect the notification tap, the commands and the fallback in `tasker/build_project.py`.
+- [ ] T4 Documents, full suite, phone package and phone check. This change needs a new import of the project.
+
+## Log
+
+- L1 (26/12/2026, owner idea): "Change the display in the Tasker setup to use a scene."
+- L2 (31/12/2026, owner): the next change can start during the phone check of the parking place.
