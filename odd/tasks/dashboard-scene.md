@@ -2,7 +2,7 @@
 
 Objective: show the plan on a full screen that the owner opens from the notification.
 Branch `feat/dashboard-scene` from `feat/parking-place` (`19f61ce`), because both change `Dashboard.js` and the phone folder
-holds one version. Merge it after the parking place. Status: **option A approved 31/12/2026, T1 waits for the phone check**.
+holds one version. Merge it after the parking place. Status: **built 31/12/2026, phone check open**.
 
 Threat model: a scene that fails to open must not remove the notification, the buttons or the menu. Hostile text in a calendar
 title must not break the scene JSON. Other attacks are out of scope.
@@ -31,14 +31,18 @@ title must not break the scene JSON. Other attacks are out of scope.
 
 ## Tasks
 
-- [ ] T1 A small test scene with one text and one button. The owner checks on the phone that it opens and that the button works.
+- [x] T1 A small test scene with one text and one button. The owner checks on the phone that it opens and that the button works.
   The file `TDS_Scene_Test.tsk.xml` is in the phone folder (31/12/2026). It is a separate task: no project import.
-- [ ] T2 (S3, S6) Build the scene JSON, tests first.
-- [ ] T3 (S2, S4, S5) Connect the notification tap, the commands and the fallback in `tasker/build_project.py`.
-- [ ] T4 Documents, full suite, phone package and phone check. This change needs a new import of the project.
+- [x] T2 (S3, S6) Build the scene JSON, tests first.
+- [x] T3 (S2, S4, S5) Connect the notification tap, the commands and the fallback in `tasker/build_project.py`.
+- [ ] T4 Documents, full suite, phone package (done 31/12/2026); phone check (open). This change needs a new import of the project.
 
 ## Log
 
 - L1 (26/12/2026, owner idea): "Change the display in the Tasker setup to use a scene."
 - L2 (31/12/2026, owner): the next change can start during the phone check of the parking place.
 - L3 (31/12/2026, owner): option A, and permission to put the test scene in the phone import folder.
+- L4 (31/12/2026, owner's phone check of T1): the scene opens and the buttons work, but the Button component shows no text.
+  The documentation gives the key that the test used, so the cause is not known. The buttons are now a Box with a Text.
+- L5 (31/12/2026): the scene shows all useful actions from `Menu_Options.js` in one group, not the notification buttons and
+  the menu separately, because the two lists have the same actions.
