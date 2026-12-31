@@ -2,7 +2,7 @@
 
 Objective: show the plan on a full screen that the owner opens from the notification.
 Branch `feat/dashboard-scene` from `feat/parking-place` (`19f61ce`), because both change `Dashboard.js` and the phone folder
-holds one version. Merge it after the parking place. Status: **plan, waits for the owner's choice of scope**.
+holds one version. Merge it after the parking place. Status: **option A approved 31/12/2026, T1 waits for the phone check**.
 
 Threat model: a scene that fails to open must not remove the notification, the buttons or the menu. Hostile text in a calendar
 title must not break the scene JSON. Other attacks are out of scope.
@@ -14,10 +14,12 @@ title must not break the scene JSON. Other attacks are out of scope.
 - The project has no scene. The export is from Tasker 6.8.2-beta. Scenes V2 came with Tasker 6.7: a JSON layout that the
   action "Show Scene v2" shows by name or as inline JSON. A script can write this JSON, and tests can check it.
 - The action code 479 and its argument order come from a third-party project, not from the Tasker documentation.
-  The keys of the "run a command" tap action are not confirmed. Both need a check on the phone (T1).
+  T1 checks it on the phone.
+- The Scenes V2 wiki gives the tap action: `{ "type": "TaskerCommand", "command": "..." }`. It fires the Tasker Command event,
+  which the profile `TDS_Command_Handler` already uses for `TDS_*`.
 - No source confirms that a notification opens a scene directly. The tap must go through the present `TDS_Menu` command.
 
-## Proposed scope (option A)
+## Scope (option A, approved)
 
 - **S1** The notification stays as it is, with its countdown, buttons and lock screen text.
 - **S2** A tap on the notification opens the scene in place of the list dialog.
@@ -30,6 +32,7 @@ title must not break the scene JSON. Other attacks are out of scope.
 ## Tasks
 
 - [ ] T1 A small test scene with one text and one button. The owner checks on the phone that it opens and that the button works.
+  The file `TDS_Scene_Test.tsk.xml` is in the phone folder (31/12/2026). It is a separate task: no project import.
 - [ ] T2 (S3, S6) Build the scene JSON, tests first.
 - [ ] T3 (S2, S4, S5) Connect the notification tap, the commands and the fallback in `tasker/build_project.py`.
 - [ ] T4 Documents, full suite, phone package and phone check. This change needs a new import of the project.
@@ -38,3 +41,4 @@ title must not break the scene JSON. Other attacks are out of scope.
 
 - L1 (26/12/2026, owner idea): "Change the display in the Tasker setup to use a scene."
 - L2 (31/12/2026, owner): the next change can start during the phone check of the parking place.
+- L3 (31/12/2026, owner): option A, and permission to put the test scene in the phone import folder.
