@@ -29,7 +29,7 @@ Threat model: a wrong or unknown tag must not lose a trip or send the car to a w
 - **S9 Car navigation.** The drive leg sends the parking place to the car. The walk leg sends nothing to the car. The drive to
   a parking place is a planner leg: Drive Instead, Add Pitstop and stop logging do not act on it as an event.
 - **S10 Dashboard.** The drive shows as a drive to parking, and the walk shows with the event title. A stay with `#charge` and
-  `#park` has its charger at the parking place (assumption).
+  `#park` has its charger at the parking place (owner, 31/12/2026).
 - **S11 No tag.** Without `#park:`, all output stays the same.
 
 ## Tasks
