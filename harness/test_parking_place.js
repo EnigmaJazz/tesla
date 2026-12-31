@@ -275,6 +275,18 @@ const tests = {
   'S11 without the tag nothing changes': () => {
     const p = plan({ events: [visit({ parkCoords: undefined })], now: at(7) });
     assert.deepEqual(p.trips, ['DRIVE office', 'DRIVE home']);
+  },
+  'S11 without the tag a planned walk to the car keeps its time': () => {
+    const h = stay(at(0) - 86400, at(12));
+    const p = plan({ events: [h.OUT], now: at(7), user: OFFICE, car: PARK, base: h.base, atBase: true });
+    assert.deepEqual(p.trips.slice(-2), ['WALK park', 'DRIVE home']);
+    assert(p.legs[0].targetEventId.indexOf('REC_') === 0);
+    assert(p.legs[0].departUnix >= at(12) - 60, 'leaves at ' + new Date(p.legs[0].departUnix * 1000).toISOString());
+  },
+  'S11 the walk to the car shows no lateness, and an event still does': () => {
+    const text = (id) => run('Dashboard.js', at(8), show([{ targetEventId: id, targetTitle: 'Place', targetCoords: PARK, mode: 'WALK', departUnix: at(9), arriveUnix: at(9, 10), durationSecs: 600, latenessMins: 7 }]), {}, { User_Loc: OFFICE, Car_Loc: PARK }).locals.ui_sub;
+    assert.match(text('v1'), /Late 7m/);
+    assert.doesNotMatch(text('REC_v1'), /Late|Buf/);
   }
 };
 let failed = 0;

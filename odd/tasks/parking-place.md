@@ -30,7 +30,9 @@ Threat model: a wrong or unknown tag must not lose a trip or send the car to a w
   a parking place is a planner leg: Drive Instead, Add Pitstop and stop logging do not act on it as an event.
 - **S10 Dashboard.** The drive shows as a drive to parking, and the walk shows with the event title. A stay with `#charge` and
   `#park` has its charger at the parking place (owner, 31/12/2026).
-- **S11 No tag.** Without `#park:`, all output stays the same.
+- **S11 No tag.** Without `#park:`, all output stays the same, with two exceptions (owner, 31/12/2026). A first walk to the car
+  that is planned more than 10 minutes ahead keeps its planned time, and is not "leave at once". A walk to the car shows no
+  "Late" or "Buf" warning, because it has no arrival time of its own.
 
 ## Tasks
 
@@ -56,3 +58,5 @@ All tasks: inline, tests first, one commit each.
 - L1 (30/12/2026, owner idea): "add an option for parking the car somewhere different to the place that I'm staying."
 - L2 (30/12/2026, owner): "Yes to all": any event and not only stays; a tag in the calendar event; the same parking place for
   each return during a stay.
+- L3 (31/12/2026, owner): "Yes I do" to the two differences for plans without the tag that the review found. S11 and its tests
+  now include them.
