@@ -63,6 +63,17 @@ const tests = {
   },
   'S2 a return has no start time and no address': () => assert.doesNotMatch(notification([leg('Home', 11, 0, { targetEventId: 'EOD_' + id('Gym') })], [event('Gym', 12)]), /starts|📍/),
   'S2 a transit step shows its connections': () => assert.match(notification([leg('Gym', 11, 0, { mode: 'TRANSIT', transitStepsRaw: 'Bus 7 at 11:05\nTrain at 11:15' })]), /Bus 7 at 11:05\n +Train at 11:15/),
+  'S2 a route from the cache has no connections, and its marker does not show': () => {
+    const legs = [leg('Gym', 11, 0, { mode: 'TRANSIT', transitStepsRaw: '⚡ Resolved via L1' })];
+    assert.doesNotMatch(notification(legs), /Resolved/);
+    assert.doesNotMatch(scene('TDS_Trip|' + id('Gym'), legs, [event('Gym', 12)]).text, /Resolved/);
+  },
+  'S1 S2 long connections do not hide a later step or the battery': () => {
+    const bus = Array.from({ length: 12 }, (x, n) => 'Bus ' + n).join('\n');
+    const s = notification([leg('Post', 11, 0, { mode: 'TRANSIT', transitStepsRaw: bus }), leg('Bank', 11, 40)], [event('Post', 11), event('Bank', 12)]);
+    assert.match(s, /to Post\n[^]*to Bank\n[^]*tap to see the connections\n[^]*Current: 80%/);
+    assert.doesNotMatch(s, /Bus/);
+  },
   'S3 a tap on a card opens the event that the trip serves': () => {
     const card = (evId, title) => scene('TDS_Menu', [leg(title, 11, 0, { targetEventId: evId })]).taps['11:00 🚶 ' + title];
     const open = 'TDS_Trip|' + id('Gym') + '+DismissLayout';

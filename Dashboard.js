@@ -65,6 +65,7 @@ function recordGlobal(name, value) { if (!forScene) setGlobal(name, value); }
 
 var SHORT_STAY_MINS = 45;     // the same limit as in Dispatcher.js
 var NOTIFICATION_LINES = 9;   // the battery lines come after these
+var CONNECTION_INDENT = "      ";
 var KM_PER_MILE = 1.609344;
 function clockText(unix) {
     var d = new Date(unix * 1000);
@@ -235,12 +236,13 @@ try {
             var details = [arriveUnix > 0 ? "Arrives " + clockText(arriveUnix) + (travel ? " (" + travel + ")" : "") : travel,
                 startUnix >= arriveUnix && startUnix > 0 ? "starts " + clockText(startUnix) : ""].filter(Boolean).join(", ");
             var place = String(event.loc || "").trim();
-            var steps = mode === "TRANSIT" ? String(leg.transitStepsRaw || "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean) : [];
+            var steps = mode === "TRANSIT" ? String(leg.transitStepsRaw || "").split("\n").map(function (x) { return x.trim(); })
+                .filter(function (x) { return x && x.indexOf("⚡ Resolved") === -1; }) : []; // a route from the cache has only this marker
             if (i <= lastStep) {
                 lines.push(tripLine);
                 if (details) lines.push("   " + details);
                 if (place) lines.push("   📍 " + place);
-                steps.forEach(function (step) { lines.push("   " + step); });
+                steps.forEach(function (step) { lines.push(CONNECTION_INDENT + step); });
             }
             trips.push({ id: leg.targetEventId || "", mode: mode, carParked: leg.carParked === true, details: details, place: place, steps: steps,
                 departUnix: depUnix, icon: modeStr, title: destTitle,
@@ -261,6 +263,12 @@ try {
         lines.push("No upcoming trips");
     }
 
+    // The steps of the trip are more important than the connections of one step.
+    if (lines.length > NOTIFICATION_LINES) {
+        var allLines = lines.length;
+        lines = lines.filter(function (line) { return line.indexOf(CONNECTION_INDENT) !== 0; });
+        if (lines.length < allLines) lines.push("   ... tap to see the connections");
+    }
     if (lines.length > NOTIFICATION_LINES) {
         lines = lines.slice(0, NOTIFICATION_LINES - 1);
         lines.push("   ... tap to see all steps");

@@ -37,3 +37,5 @@ calendar text must not break the layout. Other attacks are out of scope.
   we can just click on that to get the scene. So we only need information for that first trip, which may be multi-step."
 - L3 (31/12/2026): the command task aborted a new command while it was still running. If "Show Scene v2" waits until the screen
   closes, a tap in the screen could be lost. The task now runs both.
+- L4 (31/12/2026): the review was approved. Two of its comments are fixed: the marker of a cached transit route showed as a
+  connection, and long connections could hide a later step. Not fixed: a fast double tap can set and remove the same change.
