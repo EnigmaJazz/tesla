@@ -109,6 +109,9 @@ Any other script that writes one of these is a bug.
   only a weekly report of rates and counts goes to the log.
 - `Menu_Options.js` — read-only. Stages `%menu_options`: the menu options that are useful now and not
   already a dashboard button.
+  Also stages `%menu_actions` (all useful options) for the scene.
+- `Dashboard_Scene.js` — read-only. Builds the layout of the full-screen dashboard (`%scene_json`) from the locals of
+  `Dashboard.js` and `Menu_Options.js`. An empty value makes the task show the list.
 - `TDS_Helper.js` — read-only during migration. No generic setter.
 
 ## Logging expectations

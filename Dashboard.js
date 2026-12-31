@@ -58,14 +58,20 @@ function readActiveGeneration(kind) {
     return [];
 }
 
+// The scene (Dashboard_Scene.js) uses this script for its data. It must not change what
+// the notification and the planning task recorded.
+var forScene = String(local('dash_view') || "") === "scene";
+function recordGlobal(name, value) { if (!forScene) setGlobal(name, value); }
+
 try {
+    var trips = []; // the same trips as the text lines, for the scene
     var master = readActiveGeneration("itinerary");
 
     var total_legs = master.length;
     // During a planning pass the itinerary holds only the legs planned so far.
     var openPass = String(global('TDS_Open_Pass') || "").trim();
     var isInterim = /^\d+$/.test(openPass) && (total_legs === 0 || String(master[total_legs - 1].passId) === openPass);
-    if (isInterim && total_legs > 0) setGlobal('TDS_Dash_Pass', openPass); // the planning task shows one interim plan for each pass
+    if (isInterim && total_legs > 0) recordGlobal('TDS_Dash_Pass', openPass); // the planning task shows one interim plan for each pass
     var lines = []; 
     var idx = 0; 
     
@@ -124,7 +130,7 @@ try {
             var mode = leg.mode || "WALK";
             var pitState = leg.pitstopState || leg.pit || "";
 
-            if (legDayStr !== day1Str) {
+            if (!forScene && legDayStr !== day1Str) { // the scene shows every day
                 if (!day2Str) day2Str = legDayStr;
                 if (legDayStr === day2Str) {
                     // A drive to a parking place belongs to the trip after it.
@@ -253,6 +259,8 @@ try {
             
             var tripLine = prefix + dayPrefix + time + " " + modeStr + warn + holdStr + " to " + destTitle + pit + dropinUiStr + lateStr;
             lines.push(tripLine);
+            trips.push({ departUnix: depUnix, arriveUnix: parseInt(leg.arriveUnix || 0, 10), icon: modeStr, title: destTitle,
+                notes: (warn + holdStr + pit + dropinUiStr).trim(), alert: lateStr.replace(/[()]/g, "").trim() });
             
             if (i === 0 && mode === "TRANSIT" && leg.transitStepsRaw && leg.transitStepsRaw.indexOf("⚡ Resolved") === -1) {
                 var tSteps = leg.transitStepsRaw.trim().split("\n");
@@ -283,6 +291,9 @@ try {
 
     if (isInterim && total_legs === 0) lines = ["⏳ INTERIM: the new plan is not ready yet."];
     else if (isInterim) lines.unshift("⏳ INTERIM: first trips only. The full plan follows.");
+
+    setLocal('ui_trips', JSON.stringify(trips));
+    setLocal('ui_notice', haltState === "true" ? "🛑 Resolve lateness to continue." : (isInterim ? "⏳ The sync is not complete: first trips only." : ""));
 
     var summary = lines.join("\n");
 
@@ -535,7 +546,7 @@ try {
     }
 
     setLocal('btn_count', String(bLabels.length));
-    setGlobal('TDS_Dash_Buttons', bActions.join(",")); // Menu_Options.js hides these actions
+    recordGlobal('TDS_Dash_Buttons', bActions.join(",")); // Menu_Options.js hides these actions
     for(var b = 0; b < 3; b++){
         setLocal('ui_b' + (b+1) + '_l', bLabels[b] || "");
         setLocal('ui_b' + (b+1) + '_a', bActions[b] || "");
@@ -553,7 +564,7 @@ try {
     summary = [summary].concat(isInterim ? [] : tripLines, [battText]).join("\n");
 
     setLocal('ui_batt_current', String(batt_pct));
-    setLocal('ui_batt_needed', neededText);
+    setLocal('ui_batt_needed', isInterim ? "" : neededText);
     setLocal('ui_batt_alert', tripLines.join("\n"));
     setLocal('batt_alert', battAlertBool ? "true" : "false");
     setLocal('ui_is_charging', isCurrentlyCharging ? "true" : "false");
@@ -593,12 +604,12 @@ try {
         var refD = new Date(nextRefresh * 1000);
         var rHH = ("0" + refD.getHours()).slice(-2);
         var rMM = ("0" + refD.getMinutes()).slice(-2);
-        setGlobal('TDS_Next_Dash_Refresh', rHH + "." + rMM);
+        recordGlobal('TDS_Next_Dash_Refresh', rHH + "." + rMM);
     }
 
 } catch (err) {
     flash("Dashboard Render Error: " + err.message);
     setLocal('ui_sub', "⚠️ Dashboard Error: " + err.message);
     setLocal('btn_count', "0");
-    setGlobal('TDS_Dash_Buttons', "");
+    recordGlobal('TDS_Dash_Buttons', "");
 }

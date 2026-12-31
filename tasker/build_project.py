@@ -177,6 +177,23 @@ def flash(text):
                         "arg8": "", "arg9": 1, "arg10": "", "arg11": 1, "arg12": 0, "arg13": "", "arg14": 0, "arg15": ""})
 
 
+def show_scene(layout):
+    """Show Scene v2 (Tasker 6.7 or later) with a layout as JSON. An error does not stop the task: it sets %err."""
+    args = {"arg%d" % i: "" for i in (2, 3, 4, 5, 6, 7, 9, 10, 11, 15)}
+    args.update({"arg1": layout, "arg8": 1, "arg12": 0, "arg13": 0, "arg14": 0, "arg16": 1})
+    a = action(479, args)
+    se = ET.Element("se")
+    se.text = "false"
+    a.insert(1, se)
+    bundle = ET.Element("Bundle", {"sr": "arg0"})
+    values = ET.SubElement(bundle, "Vals", {"sr": "val"})
+    name = "net.dinglisch.android.tasker.RELEVANT_VARIABLES"
+    ET.SubElement(values, name).text = '<StringArray sr=""/>'
+    ET.SubElement(values, name + "-type").text = "[Ljava.lang.String;"
+    a.insert(2, bundle)
+    return a
+
+
 def run(task, p1="", p2="", result="", wait=True, **kw):
     # A higher priority and a local result variable make the caller wait.
     return action(130, {"arg0": task, "arg1": ("%priority+1" if wait else "%priority",), "arg2": p1, "arg3": p2,
@@ -733,7 +750,15 @@ def build(p):
         router[i].find("Int[@sr='arg1']/var").text = "%priority+1"
     p.write("39", [
         if_(("%command_text", MATCH, "TDS_Menu")),
+        setv("%dash_view", "scene"),
+        script("Dashboard.js"),
         script("Menu_Options.js"),
+        script("Dashboard_Scene.js"),
+        if_(("%scene_json", MATCH, "{*")),
+        show_scene("%scene_json"),
+        stop(cond=("%err", NOT_SET, "")),
+        jslet("MARK('SCENE_NOT_SHOWN');"),
+        endif(),
         dialog,
         stop(cond=("%ld_selected", NOT_SET, "")),
         jslet(MENU_CHOICE % mapping),

@@ -9,7 +9,8 @@ if (DATA_ROOT.charAt(DATA_ROOT.length - 1) !== "/") { DATA_ROOT += "/"; }
 
 // ==========================================
 // TDS MENU OPTIONS (v1.0)
-// Stages %menu_options for the menu of the dashboard notification. Hides each
+// Stages %menu_actions for the scene (Dashboard_Scene.js): each option that is useful now.
+// Stages %menu_options for the list that opens when the scene cannot. Hides each
 // option that the dashboard already shows as a button, and each option that can
 // do nothing now. Read-only: no file or global writes. The labels must match
 // MENU in tasker/build_project.py, which holds the action of each label.
@@ -91,8 +92,11 @@ try {
         ["🏡 Route Home", "TDS_Return_Home", home !== "" && !atHome && !(baseIsHome && onDashboard("TDS_Return_Base"))],
         [SYNC_LABEL, "TDS_Sync", true]
     ];
-    setLocal("menu_options", options.filter(function (o) { return o[2] && !onDashboard(o[1]); }).map(function (o) { return o[0]; }).join(","));
+    options = options.filter(function (o) { return o[2]; });
+    setLocal("menu_actions", JSON.stringify(options.map(function (o) { return [o[0], o[1]]; }))); // the scene shows all of them
+    setLocal("menu_options", options.filter(function (o) { return !onDashboard(o[1]); }).map(function (o) { return o[0]; }).join(","));
 } catch (e) {
+    setLocal("menu_actions", "");
     setLocal("menu_options", SYNC_LABEL);
     flash("Menu Error: " + e.message);
 }
