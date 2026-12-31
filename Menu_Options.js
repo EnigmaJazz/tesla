@@ -73,7 +73,7 @@ try {
     var first = legs[0] || {};
     var firstId = first.targetEventId || "";
     var firstIsEvent = firstId !== "" && firstId !== "MANUAL_RETURN" && !/^(PIT|EOD|REC|PRK)_/.test(firstId);
-    var forcedDrive = firstIsEvent && overrides.hasOwnProperty(firstId) && overrides[firstId].mode === "DRIVE";
+    var forcedDrive = firstIsEvent && overrides.hasOwnProperty(firstId) && overrides[firstId].mode === "drive";
     var pendingStops = String(first.pendingStopsRaw || "").split(",").some(function (s) { return s; });
     var holds = (parseInt(globalText("TDS_Hold_Until"), 10) || 0) > nowSec;
     var inCar = globalText("Car_Connected") === "true";

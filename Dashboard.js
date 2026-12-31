@@ -63,6 +63,14 @@ function readActiveGeneration(kind) {
 var forScene = String(local('dash_view') || "") === "scene";
 function recordGlobal(name, value) { if (!forScene) setGlobal(name, value); }
 
+var SHORT_STAY_MINS = 45;     // the same limit as in Dispatcher.js
+var NOTIFICATION_LINES = 9;   // the battery lines come after these
+var KM_PER_MILE = 1.609344;
+function clockText(unix) {
+    var d = new Date(unix * 1000);
+    return d.getHours() + ":" + ("0" + d.getMinutes()).slice(-2);
+}
+
 try {
     var trips = []; // the same trips as the text lines, for the scene
     var master = readActiveGeneration("itinerary");
@@ -105,21 +113,17 @@ try {
     var daysArr = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
     if (showTrips) {
-        var firstTripUnix = parseInt(master[0].departUnix || master[0].time || 0);
-        var firstTripDate = new Date(firstTripUnix * 1000);
-        var firstTripMidnight = new Date(firstTripDate.getFullYear(), firstTripDate.getMonth(), firstTripDate.getDate()).getTime() / 1000;
-        
-        var isAfter5PM = now_sec >= (firstTripMidnight + 17 * 3600); 
-
-        var day1Str = firstTripDate.toDateString();
-        var day2Str = null;
-        var day2Count = 0;
-        var currentDayStr = "";
-
-        var tmpToday = new Date(now_sec * 1000); 
-        tmpToday.setHours(0,0,0,0);
-        var todayTimeMs = tmpToday.getTime();
-        var lastPrintedTimeMs = 0; 
+        var todayTimeMs = new Date(now_sec * 1000).setHours(0, 0, 0, 0);
+        // The notification shows the next trip only; the scene shows them all. A trip goes on while the
+        // stay before the next leg is short, as in the car's route (Dispatcher.js).
+        var lastStep = 0;
+        while (lastStep + 1 < total_legs) {
+            var stayMins = (parseInt(master[lastStep + 1].departUnix, 10) - parseInt(master[lastStep].arriveUnix, 10)) / 60;
+            if (!/^PRK_/.test(master[lastStep].targetEventId || "") && !(stayMins >= 0 && stayMins <= SHORT_STAY_MINS)) break;
+            lastStep++;
+        }
+        var eventsById = {};
+        readActiveGeneration("events").forEach(function (e) { if (e && e.id) eventsById[e.id] = e; });
 
         for (var i = 0; i < total_legs; i++) { 
             var leg = master[i]; 
@@ -130,45 +134,9 @@ try {
             var mode = leg.mode || "WALK";
             var pitState = leg.pitstopState || leg.pit || "";
 
-            if (!forScene && legDayStr !== day1Str) { // the scene shows every day
-                if (!day2Str) day2Str = legDayStr;
-                if (legDayStr === day2Str) {
-                    // A drive to a parking place belongs to the trip after it.
-                    if (/^PRK_/.test(leg.targetEventId || "")) {
-                        if (!isAfter5PM && day2Count > 0) continue;
-                    } else if (mode !== "EOD_RETURN" && pitState !== "end_of_day" && pitState !== "handled" && pitState !== "forced") {
-                        day2Count++;
-                    }
-                    if (!isAfter5PM && day2Count > 1) continue; 
-                } else {
-                    continue; 
-                }
-            }
-
             var tmpLeg = new Date(legDate.getTime()); 
             tmpLeg.setHours(0,0,0,0);
             var legTimeMs = tmpLeg.getTime();
-
-            if (legDayStr !== currentDayStr) {
-                var fillStartMs = (lastPrintedTimeMs === 0) ? todayTimeMs : (lastPrintedTimeMs + 86400000);
-                var daysDiff = Math.round((legTimeMs - fillStartMs) / 86400000);
-                
-                if (daysDiff > 0) {
-                    if (daysDiff === 1) {
-                        var fd = new Date(fillStartMs);
-                        var fDateStr = (fillStartMs === todayTimeMs) ? "Today" : daysArr[fd.getDay()].substring(0,3);
-                        lines.push("• [" + fDateStr + "] No trips scheduled");
-                    } else {
-                        var firstD = new Date(fillStartMs);
-                        var lastD = new Date(legTimeMs - 86400000);
-                        var fStr1 = (fillStartMs === todayTimeMs) ? "Today" : daysArr[firstD.getDay()].substring(0,3);
-                        var fStr2 = daysArr[lastD.getDay()].substring(0,3);
-                        lines.push("• [" + fStr1 + "-" + fStr2 + "] No trips scheduled");
-                    }
-                }
-                currentDayStr = legDayStr;
-                lastPrintedTimeMs = legTimeMs; 
-            }
 
             var time = legDate.getHours() + ":" + (legDate.getMinutes() < 10 ? '0' : '') + legDate.getMinutes(); 
             var modeStr = mode === "WALK" ? "🚶" : (mode === "TRANSIT" ? "🚆" : (mode === "LIFT" ? "🚕" : "🚗"));
@@ -258,16 +226,25 @@ try {
             }
             
             var tripLine = prefix + dayPrefix + time + " " + modeStr + warn + holdStr + " to " + destTitle + pit + dropinUiStr + lateStr;
-            lines.push(tripLine);
-            trips.push({ departUnix: depUnix, arriveUnix: parseInt(leg.arriveUnix || 0, 10), icon: modeStr, title: destTitle,
-                notes: (warn + holdStr + pit + dropinUiStr).trim(), alert: lateStr.replace(/[()]/g, "").trim() });
-            
-            if (i === 0 && mode === "TRANSIT" && leg.transitStepsRaw && leg.transitStepsRaw.indexOf("⚡ Resolved") === -1) {
-                var tSteps = leg.transitStepsRaw.trim().split("\n");
-                for (var ts = 0; ts < tSteps.length; ts++) {
-                    if (tSteps[ts].trim() !== "") lines.push("   " + tSteps[ts].trim());
-                }
+            var event = eventsById[leg.targetEventId] || {};
+            var arriveUnix = parseInt(leg.arriveUnix || 0, 10);
+            var travelMins = Math.round((parseInt(leg.durationSecs, 10) || 0) / 60);
+            var miles = parseFloat(leg.distanceMiles) || 0;
+            var travel = [travelMins > 0 ? travelMins + " min" : "", miles > 0 ? (isMiles ? miles : miles * KM_PER_MILE).toFixed(1) + (isMiles ? " mi" : " km") : ""].filter(Boolean).join(", ");
+            var startUnix = isDropin ? 0 : (parseInt(event.start, 10) || 0); // a drop-in has no fixed start
+            var details = [arriveUnix > 0 ? "Arrives " + clockText(arriveUnix) + (travel ? " (" + travel + ")" : "") : travel,
+                startUnix >= arriveUnix && startUnix > 0 ? "starts " + clockText(startUnix) : ""].filter(Boolean).join(", ");
+            var place = String(event.loc || "").trim();
+            var steps = mode === "TRANSIT" ? String(leg.transitStepsRaw || "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean) : [];
+            if (i <= lastStep) {
+                lines.push(tripLine);
+                if (details) lines.push("   " + details);
+                if (place) lines.push("   📍 " + place);
+                steps.forEach(function (step) { lines.push("   " + step); });
             }
+            trips.push({ id: leg.targetEventId || "", mode: mode, carParked: leg.carParked === true, details: details, place: place, steps: steps,
+                departUnix: depUnix, icon: modeStr, title: destTitle,
+                notes: (warn + holdStr + pit + dropinUiStr).trim(), alert: lateStr.replace(/[()]/g, "").trim() });
         }
     }
 
@@ -281,12 +258,12 @@ try {
             lines.unshift("🛑 SIMULATION HALTED: Resolve lateness to continue.");
         }
     } else if (lines.length === 0) {
-        lines.push((total_legs > 0 && !showTrips) ? "Next trip is > 24h away" : "No upcoming trips");
+        lines.push("No upcoming trips");
     }
 
-    if (lines.length > 9) {
-        lines = lines.slice(0, 8);
-        lines.push("   ... plus more trips");
+    if (lines.length > NOTIFICATION_LINES) {
+        lines = lines.slice(0, NOTIFICATION_LINES - 1);
+        lines.push("   ... tap to see all steps");
     }
 
     if (isInterim && total_legs === 0) lines = ["⏳ INTERIM: the new plan is not ready yet."];

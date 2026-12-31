@@ -72,7 +72,7 @@ const tests = {
   'a day without trips': () => assert.match(open([]).text, /No upcoming trips/),
   'every useful action is a button that closes the scene': () => {
     const r = open([leg('Gym', 11)], { TDS_Dash_Buttons: 'TDS_Depart,TDS_Drive' });
-    assert.deepEqual(r.commands, ['TDS_Depart+DismissLayout', 'TDS_Delay+DismissLayout', 'TDS_Drive+DismissLayout', 'TDS_Sync+DismissLayout', 'DismissLayout']);
+    assert.deepEqual(r.commands.filter((c) => !/^TDS_Trip/.test(c)), ['TDS_Depart+DismissLayout', 'TDS_Delay+DismissLayout', 'TDS_Drive+DismissLayout', 'TDS_Sync+DismissLayout', 'DismissLayout']);
     assert.doesNotMatch(r.vars.menu_options, /Depart/); // the list, used when the scene fails, stays as it was
   },
   'text from the calendar cannot change the layout': () => {

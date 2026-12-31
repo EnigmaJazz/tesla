@@ -242,14 +242,14 @@ const tests = {
   },
   'S10 the dashboard shows the drive to the parking place and the walk to the event': () => {
     const text = run('Dashboard.js', at(7), show(plan({ events: [visit()], now: at(7) }).legs), {}, { User_Loc: HOME, Car_Loc: HOME }).locals.ui_sub;
-    assert.match(text, /🚗 to Parking: Visit\n.*🚶 to Visit\n/);
+    assert.match(text, /🚗 to Parking: Visit\n[^]*🚶 to Visit\n/);
     assert.doesNotMatch(text, /Late|Buf/);
   },
-  'S10 the first trip of tomorrow shows both legs, and no part of the second trip': () => {
-    const d = 86400, today = { targetEventId: 'x', targetTitle: 'Today', targetCoords: SHOP, mode: 'DRIVE', departUnix: at(9), arriveUnix: at(9, 10), durationSecs: 600 };
+  'S10 the next trip shows both legs, and no part of the second trip': () => {
+    const d = 86400;
     const l = (id, title, mode, h) => ({ targetEventId: id, targetTitle: title, targetCoords: PARK, mode, departUnix: at(h) + d, arriveUnix: at(h, 10) + d, durationSecs: 600, bufferMins: 9999 });
-    const text = run('Dashboard.js', at(8), show([today, l('PRK_a', 'Parking: A', 'DRIVE', 9), l('a', 'A', 'WALK', 10), l('PRK_b', 'Parking: B', 'DRIVE', 12), l('b', 'B', 'WALK', 13)]), {}, { User_Loc: HOME, Car_Loc: HOME }).locals.ui_sub;
-    assert.match(text, /to Parking: A\n.*to A\n/);
+    const text = run('Dashboard.js', at(8), show([l('PRK_a', 'Parking: A', 'DRIVE', 9), l('a', 'A', 'WALK', 10), l('PRK_b', 'Parking: B', 'DRIVE', 12), l('b', 'B', 'WALK', 13)]), {}, { User_Loc: HOME, Car_Loc: HOME }).locals.ui_sub;
+    assert.match(text, /to Parking: A\n[^]*to A\n/);
     assert.doesNotMatch(text.split('\n').filter((x) => /^[•➡]/.test(x)).join(), /to (Parking: )?B/);
   },
   'S6 S10 the dashboard treats the car at the parking place as at the stay': () => {

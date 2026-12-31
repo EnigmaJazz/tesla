@@ -520,6 +520,12 @@ setLocal('active_target_id', stops.length > 0 ? leg.targetEventId : '');
 setLocal('has_target', stops.length > 0 ? 'true' : 'false');
 """
 
+PICK_CHANGE = """
+var part = (local('command_text') || '').split('|');
+setLocal('change_key', part[1] || '');
+setLocal('change_id', part[2] || '');
+"""
+
 MENU_CHOICE = "var ACTIONS = {\n%s\n};\nsetLocal('command_text', ACTIONS[(local('ld_selected') || '').trim()] || '');"
 
 
@@ -749,7 +755,14 @@ def build(p):
     for i in (11, 14):  # the caller needs the result
         router[i].find("Int[@sr='arg1']/var").text = "%priority+1"
     p.write("39", [
-        if_(("%command_text", MATCH, "TDS_Menu")),
+        # TDS_Trip|<event id>: a tap on a trip in the scene. TDS_Change|<override key>|<event id>: a change to it.
+        if_(("%command_text", MATCH, "TDS_Change|*")),
+        jslet(PICK_CHANGE),
+        run("Proc_Override_Injector", "%change_id", "%change_key", result="%do_engine_rerun"),
+        run("Tesla_Daily_Sync", wait=False, cond=("%do_engine_rerun", MATCH, "true")),
+        stop(),
+        endif(),
+        if_(("%command_text", MATCH, "TDS_Menu/TDS_Trip|*")),
         setv("%dash_view", "scene"),
         script("Dashboard.js"),
         script("Menu_Options.js"),
@@ -765,6 +778,11 @@ def build(p):
         endif(),
         *router,
     ])
+
+    # Run Both Together: a tap in a scene can come while the task that shows the scene still runs.
+    if p.tasks["39"].find("rty") is None:
+        ET.SubElement(p.tasks["39"], "rty")
+    p.tasks["39"].find("rty").text = "2"
 
     cancel = lambda var: p.take("10", 1, 2046367074, sub={"%par1": var}, go_on=True)
     p.write("10", [

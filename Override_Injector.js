@@ -18,6 +18,7 @@ if (DATA_ROOT.charAt(DATA_ROOT.length - 1) !== "/") { DATA_ROOT += "/"; }
 // Occurrence IDs are <coreId>_<base36StartUnix>; cores may contain underscores,
 // so the split uses lastIndexOf("_"). Malformed/out-of-range IDs flash
 // ID_PARSE_REJECTED and skip the rejected work (no apply).
+const ITINERARY_INDEX_REGEX = /^\d{1,3}$/;
 const ID_SUFFIX_MIN_UNIX = 1e9;
 const ID_SUFFIX_MAX_UNIX = 2.5e9;
 const ID_OCCURRENCE_REGEX = /^([0-9A-Za-z_]+)_([0-9A-Za-z]+)$/;
@@ -62,10 +63,12 @@ function rejectOccurrenceId(rawId, reason, component) {
 
 try {
     // Expected Inputs from Tasker
-    let idx = parseInt(local('par1'), 10); 
+    // The trip: its position in the itinerary, or its event ID. An ID stays correct after a new plan.
+    const target = String(local('par1') || "").trim();
+    let idx = ITINERARY_INDEX_REGEX.test(target) ? parseInt(target, 10) : NaN;
     let overrideKey = local('par2'); // e.g., "Forced_Pitstops"
     
-    if (isNaN(idx) || !overrideKey) throw new Error("Missing parameters");
+    if (!target || target.indexOf("%") === 0 || !overrideKey) throw new Error("Missing parameters");
 
     // 1. Extract Target ID and Coordinates from the committed itinerary.
     // Canonical Phase 2 resolver (inlined local copy; algorithm source of
@@ -98,12 +101,21 @@ try {
     }
     let itin = readActiveGeneration("itinerary");
     
-    if (idx >= itin.length) throw new Error("Itinerary index out of bounds");
-    let targetId = itin[idx].targetEventId;
+    let targetId = target;
+    if (isNaN(idx)) {
+        idx = itin.findIndex(function (l) { return l && l.targetEventId === target; });
+        // A skipped event is not in the itinerary, but it is still in the events.
+        if (idx < 0 && !readActiveGeneration("events").some(function (e) { return e && e.id === target; })) throw new Error("The trip is not in the plan");
+    } else {
+        if (idx >= itin.length) throw new Error("Itinerary index out of bounds");
+        targetId = itin[idx].targetEventId;
+    }
     if (!targetId || targetId === "MANUAL_RETURN") throw new Error("Cannot override a manual return leg");
 
-    let destCoords = itin[idx].targetCoords || "0,0";
-    let origCoords = (idx > 0 && itin[idx-1].targetCoords) ? itin[idx-1].targetCoords : (global('User_Loc') || "0,0");
+    let destCoords = (idx >= 0 && itin[idx].targetCoords) || "0,0";
+    // The route starts before the drive to the parking place of this event.
+    const fromIdx = (idx > 0 && itin[idx-1].targetEventId === "PRK_" + targetId) ? idx - 2 : idx - 1;
+    let origCoords = (fromIdx >= 0 && itin[fromIdx].targetCoords) ? itin[fromIdx].targetCoords : (global('User_Loc') || "0,0");
 
     // 2. [ID-2] Reject malformed/out-of-range occurrence IDs before staging.
     let parsedId = parseOccurrenceId(targetId, "Override_Injector");
@@ -134,7 +146,7 @@ try {
         baseCmd: baseCmd
     }));
 
-    setLocal('ui_return_msg', "Override staged: " + targetId + " to " + overrideKey);
+    setLocal('ui_return_msg', "Change saved. The plan updates now.");
     setLocal('do_engine_rerun', "true");
 
 } catch(e) {

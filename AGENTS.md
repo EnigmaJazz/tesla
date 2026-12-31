@@ -111,7 +111,8 @@ Any other script that writes one of these is a bug.
   already a dashboard button.
   Also stages `%menu_actions` (all useful options) for the scene.
 - `Dashboard_Scene.js` — read-only. Builds the layout of the full-screen dashboard (`%scene_json`) from the locals of
-  `Dashboard.js` and `Menu_Options.js`. An empty value makes the task show the list.
+  `Dashboard.js` and `Menu_Options.js`. An empty value makes the task show the list. With `TDS_Trip|<event id>` it builds the
+  screen of one trip and its changes, from the events and the overrides.
 - `TDS_Helper.js` — read-only during migration. No generic setter.
 
 ## Logging expectations

@@ -36,7 +36,7 @@ const tests = {
   'out during a stay: both routes': () => assert.equal(menu([], { User_Loc: VENUE, Car_Loc: VENUE, TDS_Return_Coords: STAY }), 'Stop Find Base Home Sync'),
   'dashboard buttons are not repeated': () => assert.equal(menu([leg()], { User_Loc: VENUE, TDS_Dash_Buttons: 'TDS_Delay,TDS_Find,TDS_Return_Base' }), 'Depart Stop Drive Pitstop Sync'),
   'a return leg cannot change to a drive or a pitstop': () => assert.equal(menu([leg({ targetEventId: 'EOD_' + ID, mode: 'WALK' })], { User_Loc: VENUE }), 'Depart Stop Delay Find Home Sync'),
-  'a chosen drive can be removed': () => assert.equal(menu([leg({ mode: 'DRIVE' })], {}, { [DATA + 'TDS_Overrides.json']: JSON.stringify({ schemaVersion: 2, eventOverrides: { [ID]: { mode: 'DRIVE' } } }) }), 'Depart Delay Undo Sync'),
+  'a chosen drive can be removed': () => assert.equal(menu([leg({ mode: 'DRIVE' })], {}, { [DATA + 'TDS_Overrides.json']: JSON.stringify({ schemaVersion: 2, eventOverrides: { [ID]: { mode: 'drive' } } }) }), 'Depart Delay Undo Sync'),
   'a trip that is complete or far ahead cannot start': () => {
     assert.equal(menu([leg({ departUnix: now + 2 * 86400 })]), 'Drive Sync');
     assert.equal(menu([leg({ mode: 'DRIVE' })], {}, { [DATA + 'TDS_Trip_State.json']: JSON.stringify({ trips: { [ID]: { lifecycleState: 'COMPLETED' } } }) }), 'Sync');
