@@ -27,13 +27,15 @@ function rows(events, o) {
   const loc = o.loc || AWAY, car = o.car || AWAY, now = o.now || NOW;
   const { sandbox, store } = createSandbox({ files, nowMs: now * 1000, serialMode: true,
     locals: { idx: '1', virtual_loc: loc, vcar_loc: car, virtual_time: String(now), tds_pass_id: 'p1' },
-    globals: { TDS_Active_Generation: GEN, Home_Coords: HOME, User_Loc: loc, Car_Loc: car, User_At_Base: o.atBase || 'false', Car_Connected: o.paired || 'false', Current_Status: 'Idle', Departure_Buffer_Mins: '5', Arrival_Buffer_Mins: '5', Max_Walk_Meters: '8046' } });
+    globals: { TDS_Active_Generation: GEN, Home_Coords: HOME, User_Loc: loc, Car_Loc: car, User_At_Base: o.atBase || 'false', Car_Connected: o.paired || 'false', Current_Status: o.status || 'Idle', Active_Geo_Latch: o.latch || '', Departure_Buffer_Mins: '5', Arrival_Buffer_Mins: '5', Max_Walk_Meters: '8046' } });
   const p = path.resolve(__dirname, '..', 'Sandbox_Engine.js');
   sandbox.__currentScriptPath = p;
   runScript(p, sandbox, store);
   assert(!store.runError, JSON.stringify(store.runError));
   assert(!store.flashLog.some((l) => /SANDBOX_CRASH/.test(l)), store.flashLog.join('\n'));
-  return JSON.parse(store.locals.block_queue).rows;
+  const r = JSON.parse(store.locals.block_queue).rows;
+  Object.defineProperty(r, 'store', { value: store }); // not enumerable: some tests compare the rows
+  return r;
 }
 // An overnight pick-up: starts at 19:00 on the 24th, ends at 09:00 on the 25th.
 const pickId = 'p1_' + at(24, 19).toString(36);
@@ -61,6 +63,10 @@ function assertWaits(r, first) {
   });
 }
 
+// The user is at an event that ended at 10:45. The plan made during the event drives home at its end.
+const ENDED_LATCH = 'MEET~v1_' + at(25, 9).toString(36);
+const HOME_PLAN = [{ targetEventId: 'PIT_' + DINNER.id, targetTitle: 'Home', targetCoords: HOME, mode: 'DRIVE', pitstopState: 'forced', departUnix: at(25, 10.75), arriveUnix: at(25, 11.25), durationSecs: 1800 }];
+
 const tests = {
   'on a walk with the car at home, the next event does not start now': () => assertWaits(rows([DINNER], { loc: NEAR_HOME, car: HOME }), 'Car'),
   'on a walk from a parked car, the next event does not start now': () => assertWaits(rows([Object.assign({}, DINNER)], { now: at(25, 14.5), loc: WALK_PATH, car: CAR_PARK }), 'Car'),
@@ -87,6 +93,29 @@ const tests = {
   'in the car away from home, the plan offers the break at home': () => {
     const r = rows([DINNER], { now: at(25, 13), loc: AWAY, car: AWAY, paired: 'true' });
     assert.equal(r[0].rowType, 'PITSTOP');
+  },
+  'after a late stay at an event, the plan goes home before an event hours later': () => {
+    ['52.1005,-2.3', '52.103,-2.3'].forEach((loc) => {
+      const r = rows([DINNER], { now: at(25, 11), loc: loc, car: AWAY, latch: ENDED_LATCH, status: 'Updating', itinerary: HOME_PLAN });
+      const home = r.find((x) => x.rowType === 'PITSTOP');
+      assert(home, r.map((x) => x.rowType).join());
+      assert.equal(home.coords, HOME);
+      assert.equal(home.mode, 'DRIVE');
+    });
+  },
+  'after a late stay with the car at home, no drive home is planned': () => {
+    const r = rows([DINNER], { now: at(25, 11), loc: NEAR_HOME, car: HOME, latch: ENDED_LATCH, status: 'Updating' });
+    assert.equal(r.some((x) => x.rowType === 'PITSTOP'), false);
+  },
+  'the end of the event is forgotten when the car connects': () => {
+    const r = rows([DINNER], { now: at(25, 11), paired: 'true', latch: ENDED_LATCH, status: 'Updating' });
+    assert.equal(r.store.globals.Active_Geo_Latch, '');
+  },
+  'next to the parked car, a planned drive is not a lift': () => {
+    const status = (o) => JSON.stringify(rows([DINNER], Object.assign({ now: at(25, 11), status: 'Updating', itinerary: HOME_PLAN }, o)).store.locals).match(/status[^A-Za-z]+([A-Za-z]+[^"\\\\]*)/)[1];
+    assert.equal(status({}), 'Idle');
+    assert.equal(status({ loc: '52.11,-2.3' }), 'Lift (Pitstop)');
+    assert.equal(status({ paired: 'true' }), 'Driving (Pitstop)');
   },
   'at an event with another event later today, the break at home is not the end of the day': () => {
     const visit = { id: 'v1_' + at(25, 9).toString(36), title: 'Visit', desc: '', start: at(25, 9), end: at(25, 11), loc: 'far', coords: AWAY };

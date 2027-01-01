@@ -80,6 +80,7 @@ const BASE_FIELD_COORDS = 2;           // TDS_Base_Geocodes.txt field: lat,lon
 const BASE_FIELD_NAME = 4;             // TDS_Base_Geocodes.txt field: display name
 const BASE_FIELD_ID = 6;               // TDS_Base_Geocodes.txt field: base id
 const BASE_FIELD_PARK = 7;             // TDS_Base_Geocodes.txt field: parking place, only with a #park: tag
+const MEETING_LATCH_PREFIX = "MEET~";      // Active_Geo_Latch of an event
 const PARKING_ID_PREFIX = "PRK_";      // the drive to a parking place, before the id of the leg it serves
 const PARKING_DWELL_SECS = 60;          // the Compiler starts a leg this long after the arrival of the leg before it
 const ADHOC_FIELD_COORDS = 2;          // AdHoc_Base field: lat,lon
@@ -505,6 +506,13 @@ function isCarAwayFrom(carLoc, base) {
     return distBetween(carLoc, base.coords) > BASE_DISTANCE_M && !isCarAtBase(carLoc, base);
 }
 
+// The latch of an event stays until the user is at a base or in the car. When the
+// plan no longer has that event, it ended while the user was there.
+function isEndedEventLatch(latch) {
+    return latch.indexOf(MEETING_LATCH_PREFIX) === 0
+        && !GLOBAL_MASTER_ARR.some(function (e) { return getSafeId(e) === latch.slice(MEETING_LATCH_PREFIX.length); });
+}
+
 // The base that applies when a temporary base at loc ends, or null when loc is
 // not at that base or the next base is the same place.
 function baseAfterTemporary(base, loc) {
@@ -798,6 +806,8 @@ try {
                     }
                 }
 
+                // With the car connected, the user has left the event that ended.
+                if (isEndedEventLatch(nextLatch) && (global('Car_Connected') || "").toLowerCase() === "true") nextLatch = "";
                 if (nextLatch !== activeLatch) setGlobal('Active_Geo_Latch', nextLatch);
                 
                 currentlyAtBase = (isAtHome || isAtAdHocBase || isAtBase);
@@ -907,8 +917,11 @@ try {
                         if (tEv) latestValidDepart = forceSeconds(tEv.end) - (activeLeg.durationSecs || 0);
                     }
 
-                    if (leaveSec > 0 && nowSec >= (leaveSec - DEPARTURE_WINDOW_SECS) && nowSec <= latestValidDepart) {
-                        let isCarPaired = (global('Car_Connected') || "").toLowerCase() === "true";
+                    let isCarPaired = (global('Car_Connected') || "").toLowerCase() === "true";
+                    // Next to the parked car, a planned drive has not started: it is not a lift.
+                    const waitsAtCar = legMode === "DRIVE" && !isCarPaired
+                        && distBetween(global('User_Loc') || UNUSABLE_COORDS, global('Car_Loc') || UNUSABLE_COORDS) <= CAR_RECOVERY_RADIUS_M;
+                    if (!waitsAtCar && leaveSec > 0 && nowSec >= (leaveSec - DEPARTURE_WINDOW_SECS) && nowSec <= latestValidDepart) {
                         if (legMode === "DRIVE") resolvedStatus = isCarPaired ? ("Driving" + pitStr) : ("Lift" + pitStr);
                         else {
                             let modeDict = { "LIFT": "Lift", "WALK": "Walking", "TRANSIT": "Public Transport" };
@@ -1829,7 +1842,8 @@ try {
 
                 // On foot, a break at the base is only an offer: the walk to the car
                 // waits for the event. The plan adds the break when the car connects.
-                const breakIsOptional = isOutOnFoot && !isOvernightGap(state.time);
+                // After an event that has ended, the user still has to go home.
+                const breakIsOptional = isOutOnFoot && !isOvernightGap(state.time) && !isEndedEventLatch(activeGeoLatch);
                 if (isForcedPitstop || (isLongGap && !breakIsOptional)) {
                     if ((state.time + totalDetour) > evStartTarget) { 
                         let dayTag = getDayPrefix(evStart, nowSec);
