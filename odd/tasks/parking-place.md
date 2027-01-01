@@ -2,7 +2,7 @@
 
 Objective: plan a drive to a parking place that is not the event or the stay, and the walk between them.
 Branch `feat/parking-place` from `master` (`7e6d6e9`). Delivery: work-unit commits, one merge after the phone check.
-Tests: `node harness/test_parking_place.js` (new); the full harness loop once at the end. Status: **built 30/12/2026, phone check open**.
+Tests: `node harness/test_parking_place.js` (new); the full harness loop once at the end. Status: **done: built 30/12/2026, phone check passed 01/01/2027**.
 
 Threat model: a wrong or unknown tag must not lose a trip or send the car to a wrong place. Hostile calendar text is out of scope.
 
@@ -40,7 +40,7 @@ Threat model: a wrong or unknown tag must not lose a trip or send the car to a w
 - [x] T2 (S3, S4, S7, S8, S11) Sandbox: the two legs for an event, and the time calculation.
 - [x] T3 (S5, S6) Sandbox: the stay, the end of the day, pitstops, and the car-at-base checks.
 - [x] T4 (S5, S6, S9, S10) Return_to_Base, Dispatcher, Dashboard, Menu_Options, Compiler.
-- [ ] T5 Documents, full suite, phone package (done 30/12/2026); phone check (open).
+- [x] T5 Documents, full suite, phone package (done 30/12/2026); phone check (done 01/01/2027).
 
 All tasks: inline, tests first, one commit each.
 

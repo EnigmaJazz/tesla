@@ -2,7 +2,7 @@
 
 Objective: show the plan on a full screen that the owner opens from the notification.
 Branch `feat/dashboard-scene` from `feat/parking-place` (`19f61ce`), because both change `Dashboard.js` and the phone folder
-holds one version. Merge it after the parking place. Status: **built 31/12/2026, phone check open**.
+holds one version. Merge it after the parking place. Status: **done: built 31/12/2026, phone check passed 01/01/2027**.
 
 Threat model: a scene that fails to open must not remove the notification, the buttons or the menu. Hostile text in a calendar
 title must not break the scene JSON. Other attacks are out of scope.
@@ -35,7 +35,7 @@ title must not break the scene JSON. Other attacks are out of scope.
   The file `TDS_Scene_Test.tsk.xml` is in the phone folder (31/12/2026). It is a separate task: no project import.
 - [x] T2 (S3, S6) Build the scene JSON, tests first.
 - [x] T3 (S2, S4, S5) Connect the notification tap, the commands and the fallback in `tasker/build_project.py`.
-- [ ] T4 Documents, full suite, phone package (done 31/12/2026); phone check (open). This change needs a new import of the project.
+- [x] T4 Documents, full suite, phone package (done 31/12/2026); phone check (done 01/01/2027). This change needs a new import of the project.
 
 ## Log
 

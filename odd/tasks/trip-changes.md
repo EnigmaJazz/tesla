@@ -2,7 +2,7 @@
 
 Objective: the notification gives full information about the next trip only. A tap on a trip in the scene opens its changes.
 Branch `feat/trip-changes` from `feat/dashboard-scene`. Merge it after that branch. Tests: `node harness/test_trip_changes.js`.
-Status: **built 31/12/2026, phone check open**.
+Status: **done: built 31/12/2026, phone check passed 01/01/2027**.
 
 Threat model: a tap on an old screen must change the trip that it shows, not the trip that now has the same position. Hostile
 calendar text must not break the layout. Other attacks are out of scope.
@@ -26,7 +26,7 @@ calendar text must not break the layout. Other attacks are out of scope.
 
 - [x] T1 (S1, S2) Dashboard.js, inline.
 - [x] T2 (S3 to S7) Dashboard_Scene.js, Override_Injector.js, Menu_Options.js, tasker/build_project.py, inline.
-- [ ] T3 Documents, full suite, phone package (done 31/12/2026); phone check (open). This change needs a new import of the project.
+- [x] T3 Documents, full suite, phone package (done 31/12/2026); phone check (done 01/01/2027). This change needs a new import of the project.
 
 ## Log
 
